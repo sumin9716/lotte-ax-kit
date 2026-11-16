@@ -1,0 +1,56 @@
+# 프로젝트 지침 — 첨단소재 수요예측 Agent (롯데 AX 챌린지 2026 본선)
+
+이 파일은 Claude Code와 Codex가 함께 읽는 작업 지침이다(AGENTS.md는 이 파일의 사본). 사용자와는 한국어 해요체로 말한다.
+
+## 목표
+- 받은 자료로 End Customer(또는 거래처)×제품군 월별 수요를 1~3개월 앞까지 예측하고(P10·P50·P90),
+  왜 그 숫자인지 설명하고, 사람이 확인해야 할 예측을 골라 주는 Agent와 화면을 만든다.
+- 평가: 비즈니스 임팩트(이해도·해결방안 적절성·현업 적용/확산) / Agent 완성도(설계·개발, 결과 정확성, 성능·안정성) / AI 이해·활용.
+
+## 구조(바꾸기 전에 읽을 것)
+```
+adapters/      받은 자료 → 표준 테이블. 본선 자료는 contest_template.py를 복사해 contest.py로 만든다
+kit/core.py    표준 테이블 정의(Tables), 오차 지표(wape, bias, coverage), md_table
+kit/clean.py   월·숫자·단위·표기 정제 도우미 + CleaningLog
+kit/io.py      인코딩·구분자·머리글 행 추정 읽기, 폴더 목록
+kit/profile.py 자료 프로파일(의심 항목) → outputs/profile.md
+kit/models.py  예측 사다리: 전년동월 → 최근3개월평균 → 계절지수 → +가격공지 → +생산계획 → +공급보정 → +수주잔량
+kit/backtest.py  과거 여러 원점에서 다시 예측해 단계별 오차(사다리 표)
+kit/intervals.py P10~P90 구간, 사건 표시, 경고
+kit/fcst.py    영업 FCST 진단·편향 보정·선별 결합(FVA)
+kit/indicators.py 외부 지표 as-of 처리, 선행성 점검
+kit/pipeline.py  전체 실행 → outputs/
+kit/tools.py   Agent 도구(숫자는 모두 여기서 나온다)
+kit/agent/     모델 연결(OpenAI Responses·Anthropic Messages·오프라인 규칙), 숫자 근거 확인
+app.py         Streamlit 화면(개요·예측·경고/승인·Agent·자료)
+```
+
+## 스킬(.claude/skills)
+kickoff · profile-data · build-adapter · trap-hunt · error-autopsy · add-signal · leak-test · agent-eval · checkpoint · impact-calc · deck-figures · submit-check · demo-check.
+스크립트는 `scripts/py`(가상환경 파이썬)로 실행한다. 언제 무엇을 쓰는지는 README의 스킬 표.
+
+## 명령
+- 전체 실행: `python scripts/run_pipeline.py` (본선: `--adapter adapters.contest --raw data/raw`)
+- 화면: `streamlit run app.py` · 테스트: `python -m pytest -q tests` · 프로파일: `python -m kit.profile data/raw outputs/profile.md`
+- 실제 모델 시험: `python scripts/smoke_llm.py` · 환경 점검: `python scripts/check_env.py`
+
+## 반드시 지킬 것
+1. `data/raw/`의 원본은 절대 고치지 않는다. 정제는 어댑터 코드로 하고, 단계마다 CleaningLog에 행 수·물량을 남긴다.
+2. 시점 규칙(as-of): 원점에 알 수 없던 정보(미래 공지, 아직 발표 안 된 지표, 나중에 수정된 값)를 쓰지 않는다.
+3. 새 신호는 사다리의 한 단계로 넣고, 과거 검증에서 오차가 줄 때만 남긴다. 숫자로 확인하지 않은 개선 주장은 하지 않는다.
+4. Agent 답변의 숫자는 도구 결과에서만 나온다. 새 질문 유형이 필요하면 프롬프트가 아니라 tools.py에 도구를 추가한다.
+5. 화면·보고서 문구는 현업이 읽는 한국어로 쓴다(영문 약어는 처음에 풀어 쓴다: WAPE = 물량 가중 오차율).
+6. 한 번에 한 가지를 바꾸고, 바꾼 뒤에는 `pytest`와 `run_pipeline.py`로 숫자가 어떻게 변했는지 확인해 알려 준다.
+7. API 키(.env)는 읽거나 출력하지 않는다. 키가 없어도 오프라인 답변으로 시연이 돌아가야 한다.
+
+## Codex와 함께 쓰기
+- Claude Code에는 OpenAI Codex 플러그인을 붙여 둔다(docs/07_클로드_코덱스_연결.md). 단계가 끝나면 커밋하고 `/codex:review`로 교차 리뷰를 받는다.
+- Codex(또는 Claude)의 지적은 제안이다. 반영 여부는 테스트와 과거 검증 숫자로 정한다.
+- 두 도구가 같은 파일을 동시에 고치지 않는다. 오래 나눠 일할 때는 git worktree로 폴더를 나눈다.
+
+## 자주 쓰는 판단
+- 예측 단위·차수·지표는 과제문이 정한 대로. 과제문에 없으면 사용자에게 먼저 묻는다.
+- 자료가 이상하면(중복, 단위 혼재, 코드 변경, 합병, 반품) 고치기 전에 무엇을 어떻게 바꿀지 표로 보여 준다.
+- 비고·메모 같은 글은 규칙으로 옮길 때 근거 문장을 코드 주석에 남긴다(adapters/mock_pack.py의 RAMPS 참고).
+- 스펙·점유율 표가 '지금 기준' 한 벌뿐이면 과거 원점에도 미래의 스펙 변경이 보인다(작은 누출). 변경을 언제 알았는지
+  알 수 있으면 spec에 등록월 열을 넣는다(원점 뒤에 등록된 행은 자동으로 빠진다). 모르면 발표에서 한계로 밝힌다.

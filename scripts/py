@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# 키트의 가상환경 파이썬으로 실행(없으면 python3). 스킬이 이 경로를 써서 권한 규칙 하나로 묶인다.
+D="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -x "$D/.venv/bin/python" ]; then exec "$D/.venv/bin/python" "$@"; else exec python3 "$@"; fi

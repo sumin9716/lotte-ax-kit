@@ -1,0 +1,155 @@
+# -*- coding: utf-8 -*-
+"""키트 점검: python -m pytest -q   (모의 과제팩으로 전체 파이프라인을 한 번 돌린다, 약 40초)"""
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from kit import clean  # noqa: E402
+from kit.agent.grounding import check  # noqa: E402
+from kit.agent.loop import Agent  # noqa: E402
+from kit.agent.providers import AnthropicProvider, OfflineProvider, OpenAIProvider  # noqa: E402
+from kit.tools import TOOL_SPECS, Workspace, safe_eval  # noqa: E402
+
+
+# ------------------------------------------------------------------ 정제 도우미
+def test_to_period_variants():
+    want = pd.Period("2026-03", "M")
+    for v in ["2026-03", "2026/03", "2026.03", "202603", 202603, 20260315, "2026년 3월", pd.Timestamp("2026-03-09")]:
+        assert clean.to_period(v) == want, v
+    assert clean.to_period("abc") is pd.NaT
+
+
+def test_to_number_variants():
+    assert clean.to_number("1,234.5") == 1234.5
+    assert clean.to_number("(300)") == -300
+    assert clean.to_number("300-") == -300
+    assert np.isnan(clean.to_number("-"))
+
+
+def test_label_keys_group_variants():
+    keys = {clean.label_key(v) for v in ["가전A사", "(주)가전A", "가전 A사", "가전A ", "가전A사 "]}
+    assert len(keys) == 1
+
+
+def test_safe_eval():
+    assert safe_eval("(1200-1000)/1000*100") == pytest.approx(20.0)
+    with pytest.raises(Exception):
+        safe_eval("__import__('os')")
+
+
+def test_tool_schemas_are_strict():
+    for t in TOOL_SPECS:
+        p = t["parameters"]
+        assert p["additionalProperties"] is False
+        assert set(p["required"]) == set(p["properties"]), t["name"]
+        assert t["name"].isascii()
+
+
+# ------------------------------------------------------------------ 전체 파이프라인(모의 과제팩)
+def test_pipeline_outputs(out_dir):
+    fc = pd.read_csv(out_dir / "forecast.csv")
+    assert len(fc) > 0 and fc["P50"].notna().all()
+    assert (fc["P10"] <= fc["P50"] + 1e-6).all() and (fc["P50"] <= fc["P90"] + 1e-6).all()
+    lad = pd.read_csv(out_dir / "ladder.csv")
+    w = dict(zip(lad["단계"], lad["WAPE"]))
+    assert w["+수주잔량"] < w["계절지수"] < w["최근3개월평균"]  # 신호를 더할수록 좋아져야 한다(모의 자료)
+    s1 = pd.read_csv(out_dir / "submission_task1.csv")
+    assert list(s1.columns) == ["대상월", "예측단위", "제품군", "P10", "P50", "P90"] and s1["P50"].gt(0).all()
+    s2 = pd.read_csv(out_dir / "submission_task2.csv")
+    assert list(s2.columns) == ["대상월", "거래처코드", "제품군", "보정FCST", "P10", "P90"]
+    assert (out_dir / "report.md").read_text(encoding="utf-8").startswith("# 실행 요약")
+
+
+def test_every_tool_runs(out_dir):
+    ws = Workspace(out_dir)
+    calls = {"get_sales": {"unit": None, "family": "ABS", "start_month": None, "end_month": None},
+             "get_forecast": {"unit": "가전A사", "family": None, "target_month": None},
+             "explain_forecast": {"unit": "가전A사", "family": "ABS", "target_month": str(ws.origin + 1)},
+             "get_validation": {"group_by": "제품군"}, "list_alerts": {"limit": 3},
+             "what_if": {"family": "PC", "price_change_pct": 5, "price_apply_month": None, "plan_change_pct": None,
+                         "plan_customer": None, "supply_ratio_pct": None, "supply_month": None},
+             "search_memos": {"keyword": "인상", "customer": None, "limit": 3},
+             "query_data": {"sql": "select count(*) as n from sales"}, "calculate": {"expression": "1+1"}}
+    assert set(calls) == {t["name"] for t in TOOL_SPECS}
+    for name, args in calls.items():
+        r = ws.call(name, args)
+        assert "error" not in r, (name, r)
+    assert "error" in ws.call("query_data", {"sql": "delete from sales"})
+
+
+# ------------------------------------------------------------------ 언어 모델 연결부(가짜 클라이언트)
+class FakeOpenAI:
+    """Responses API 흉내: 첫 호출에 도구를 부르고, 두 번째 호출에 답한다."""
+
+    def __init__(self, answer_fn):
+        self.calls, self.answer_fn = [], answer_fn
+        self.responses = SimpleNamespace(create=self.create)
+
+    def create(self, **kw):
+        self.calls.append(kw)
+        if len(self.calls) == 1:
+            item = SimpleNamespace(type="function_call", name="explain_forecast", call_id="call_1",
+                                   arguments=json.dumps(self.args))
+            return SimpleNamespace(output=[item], output_text="")
+        out = [x for x in kw["input"] if isinstance(x, dict) and x.get("type") == "function_call_output"]
+        assert out and out[0]["call_id"] == "call_1"
+        return SimpleNamespace(output=[SimpleNamespace(type="message")], output_text=self.answer_fn(json.loads(out[0]["output"])))
+
+
+class FakeAnthropic:
+    def __init__(self, answer_fn):
+        self.calls, self.answer_fn = [], answer_fn
+        self.messages = SimpleNamespace(create=self.create)
+
+    def create(self, **kw):
+        self.calls.append(kw)
+        if len(self.calls) == 1:
+            return SimpleNamespace(stop_reason="tool_use", content=[
+                SimpleNamespace(type="text", text="확인해 볼게요."),
+                SimpleNamespace(type="tool_use", id="toolu_1", name="get_validation", input={"group_by": None})])
+        res = kw["messages"][-1]["content"][0]
+        assert res["type"] == "tool_result" and res["tool_use_id"] == "toolu_1"
+        return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=self.answer_fn(json.loads(res["content"])))])
+
+
+def test_openai_provider_roundtrip(out_dir):
+    ws = Workspace(out_dir)
+    fake = FakeOpenAI(lambda r: f"{r['대상']} 예측은 {r['P50']:,.1f}톤이에요.")
+    fake.args = {"unit": "가전A사", "family": "ABS", "target_month": str(ws.origin + 1)}
+    r = Agent(ws, OpenAIProvider(model="test-model", client=fake)).ask("가전A사 ABS 다음 달 예측 근거는?")
+    assert r["provider"] == "openai" and r["trace"][0]["tool"] == "explain_forecast"
+    assert r["grounding"]["grounded"], r["grounding"]
+    first = fake.calls[0]
+    assert first["model"] == "test-model" and all(t["strict"] for t in first["tools"])
+
+
+def test_anthropic_provider_roundtrip(out_dir):
+    ws = Workspace(out_dir)
+    fake = FakeAnthropic(lambda r: f"최종 예측의 과거 검증 오차는 {r['사다리'][-1]['WAPE']}%예요.")
+    r = Agent(ws, AnthropicProvider(model="test-model", client=fake)).ask("과거 검증 오차는?")
+    assert r["provider"] == "anthropic" and r["grounding"]["grounded"]
+    assert fake.calls[0]["tools"][0]["input_schema"]["additionalProperties"] is False
+
+
+def test_fallback_to_offline_when_provider_fails(out_dir):
+    class Broken:
+        name, model = "openai", "x"
+
+        def run(self, *a, **k):
+            raise ConnectionError("network down")
+    r = Agent(Workspace(out_dir), Broken()).ask("과거 검증 결과 보여줘")
+    assert r["provider"] == "offline" and "network down" in r["note"] and r["grounding"]["grounded"]
+
+
+def test_grounding_flags_invented_numbers():
+    tool = [{"P50": 2209.71, "rate": 0.04}]
+    assert check("예측은 2,209.7톤, 인상률 4%", tool)["grounded"]
+    assert not check("예측은 2,300톤", tool)["grounded"]

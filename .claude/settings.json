@@ -1,0 +1,19 @@
+{
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  },
+  "permissions": {
+    "deny": [
+      "Edit(./data/raw/**)",
+      "Read(./.env)",
+      "Bash(rm -rf *)"
+    ],
+    "allow": [
+      "Bash(scripts/py *)",
+      "Bash(python scripts/run_pipeline.py *)",
+      "Bash(python -m pytest *)",
+      "Bash(python -m kit.profile *)",
+      "Bash(.venv/bin/python *)"
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Codex 플러그인 명령을 셸에서 부른다(리드 Claude가 Bash로 실행할 수 있게). /codex:* 와 같은 동작.
-#   bash scripts/codex.sh review --background
+#   bash scripts/codex.sh review --background --base HEAD~1   # 방금 커밋 리뷰(커밋 뒤엔 --base 필수)
 #   bash scripts/codex.sh adversarial-review --background "미래 정보 누출 관점으로 봐줘"
 #   bash scripts/codex.sh task "조사만: 실패하는 테스트 원인"      # 기본은 읽기 전용, 고치려면 --write (Codex 작업 폴더에서만)
 #   bash scripts/codex.sh status | result | cancel

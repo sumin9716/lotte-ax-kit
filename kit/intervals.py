@@ -118,6 +118,11 @@ def calibrate(bt: pd.DataFrame, keys, pred: str = FINAL, q=(0.1, 0.9), min_n: in
     """
     keys = list(keys)
     d, scale, pooled = _prepare(bt, keys, pred, shrink)
+    if d.empty:  # 맞출 수 있는 행이 없다(희소·필터된 자료): 멈추지 말고 넓은 기본 구간(±30%, 정규 80%)을 쓴다
+        hs = sorted({int(x) for x in bt["차수"].dropna()}) or [1]
+        z = 1.2816
+        return {"keys": keys, "scale": {}, "pooled": 0.3, "q": {(h, e): (-z, z) for h in hs for e in (False, True)},
+                "배수": 1.0, "n": 0, "기본구간": True}
     cal = {"keys": keys, "scale": scale.to_dict(), "pooled": pooled, "q": _quantiles(d, q, min_n), "배수": 1.0, "n": int(len(d))}
     origins = sorted(bt["원점"].unique())
     if not target or len(origins) < 6:
@@ -127,15 +132,21 @@ def calibrate(bt: pd.DataFrame, keys, pred: str = FINAL, q=(0.1, 0.9), min_n: in
         # 원점 o에서 실적을 이미 알던 행만 맞추는 데 쓴다(대상월 ≤ o)
         tr, te = bt[(bt["원점"] < o) & (bt["대상월"] <= o)], bt[bt["원점"] == o]
         dt_, sc_, po_ = _prepare(tr, keys, pred, shrink)
+        if dt_.empty or te.empty:  # 이 원점에서는 맞출 근거가 없다
+            continue
         c_o = {"keys": keys, "scale": sc_.to_dict(), "pooled": po_, "q": _quantiles(dt_, q, min_n)}
         lo, hi, sc = _bounds(te, c_o)
         r = _log_ratio(te["실적"], te[pred])
         ok = ~np.isnan(r)
         parts.append((lo[ok] * sc[ok], hi[ok] * sc[ok], r[ok], te["차수"].to_numpy()[ok]))
+    if not parts or not sum(len(p[2]) for p in parts):
+        return cal  # 걸어가며 잴 표본이 없으면 배수 1
     lo = np.concatenate([p[0] for p in parts]); hi = np.concatenate([p[1] for p in parts])
     r = np.concatenate([p[2] for p in parts]); h = np.concatenate([p[3] for p in parts])
 
     def _mult(m):
+        if not m.any():
+            return 1.0
         # 1 아래로는 줄이지 않는다: 표본이 적은 앞쪽 원점에서 잡은 배수는 좁게 나오기 쉽다
         for c in np.arange(1.0, 3.01, 0.05):
             if np.mean((r[m] >= np.minimum(lo[m], 0) * c) & (r[m] <= np.maximum(hi[m], 0) * c)) >= target:

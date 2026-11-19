@@ -22,9 +22,12 @@ LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "1"))
 LLM_TOTAL_TIMEOUT = float(os.getenv("LLM_TOTAL_TIMEOUT", "45"))  # 질문 하나(도구 호출 여러 번 포함)의 전체 한도
 
 
-def _check_deadline(t0: float):
-    if time.time() - t0 > LLM_TOTAL_TIMEOUT:
+def _call_timeout(t0: float) -> float:
+    """이번 호출에 줄 제한 시간. 남은 전체 시간을 재시도 횟수까지 나눠, 호출 중에도 전체 한도를 넘지 않게 한다."""
+    left = LLM_TOTAL_TIMEOUT - (time.time() - t0)
+    if left <= 1:
         raise TimeoutError(f"질문 하나에 {LLM_TOTAL_TIMEOUT:.0f}초를 넘겼어요")
+    return min(LLM_TIMEOUT, left / (1 + LLM_MAX_RETRIES))
 
 
 def _dump(r) -> str:
@@ -47,8 +50,7 @@ class OpenAIProvider:
         trace = []
         t0 = time.time()
         for _ in range(max_steps):
-            _check_deadline(t0)
-            kw = dict(model=self.model, instructions=system, input=items, tools=tool_specs_openai())
+            kw = dict(model=self.model, instructions=system, input=items, tools=tool_specs_openai(), timeout=_call_timeout(t0))
             if self.effort:
                 kw["reasoning"] = {"effort": self.effort}
             resp = self.client.responses.create(**kw)
@@ -80,8 +82,7 @@ class AnthropicProvider:
         trace = []
         t0 = time.time()
         for _ in range(max_steps):
-            _check_deadline(t0)
-            resp = self.client.messages.create(model=self.model, max_tokens=self.max_tokens, system=system,
+            resp = self.client.messages.create(model=self.model, max_tokens=self.max_tokens, system=system, timeout=_call_timeout(t0),
                                                messages=msgs, tools=tool_specs_anthropic())
             uses = [b for b in resp.content if getattr(b, "type", None) == "tool_use"]
             if resp.stop_reason != "tool_use" or not uses:

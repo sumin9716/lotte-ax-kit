@@ -7,3 +7,8 @@ outputs/
 data/raw/*
 !data/raw/README.md
 .DS_Store
+.claude/settings.local.json
+.claude/gate_state.json
+.claude/gate_raw.json
+.claude/gate_off
+.claude/.team_prompt

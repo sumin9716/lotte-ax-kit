@@ -10,8 +10,21 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 
 from ..tools import Workspace, tool_specs_anthropic, tool_specs_openai
+
+
+# 시연 중 API가 느려져도 화면이 멈추지 않게: 한 번 호출당 기다리는 시간과 재시도 횟수를 제한한다.
+# 넘기면 예외가 나고 Agent.ask가 오프라인 답변으로 넘어간다.
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "20"))
+LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "1"))
+LLM_TOTAL_TIMEOUT = float(os.getenv("LLM_TOTAL_TIMEOUT", "45"))  # 질문 하나(도구 호출 여러 번 포함)의 전체 한도
+
+
+def _check_deadline(t0: float):
+    if time.time() - t0 > LLM_TOTAL_TIMEOUT:
+        raise TimeoutError(f"질문 하나에 {LLM_TOTAL_TIMEOUT:.0f}초를 넘겼어요")
 
 
 def _dump(r) -> str:
@@ -24,7 +37,7 @@ class OpenAIProvider:
     def __init__(self, model: str | None = None, client=None, effort: str | None = None):
         if client is None:
             from openai import OpenAI
-            client = OpenAI()  # OPENAI_API_KEY 환경 변수를 읽는다
+            client = OpenAI(timeout=LLM_TIMEOUT, max_retries=LLM_MAX_RETRIES)  # OPENAI_API_KEY 환경 변수를 읽는다
         self.client = client
         self.model = model or os.getenv("OPENAI_MODEL", "gpt-6.1-sol")
         self.effort = effort or os.getenv("OPENAI_REASONING_EFFORT") or None
@@ -32,7 +45,9 @@ class OpenAIProvider:
     def run(self, system: str, history: list, question: str, ws: Workspace, max_steps: int = 8):
         items = [{"role": m["role"], "content": m["content"]} for m in history] + [{"role": "user", "content": question}]
         trace = []
+        t0 = time.time()
         for _ in range(max_steps):
+            _check_deadline(t0)
             kw = dict(model=self.model, instructions=system, input=items, tools=tool_specs_openai())
             if self.effort:
                 kw["reasoning"] = {"effort": self.effort}
@@ -55,7 +70,7 @@ class AnthropicProvider:
     def __init__(self, model: str | None = None, client=None, max_tokens: int = 2000):
         if client is None:
             import anthropic
-            client = anthropic.Anthropic()  # ANTHROPIC_API_KEY 환경 변수를 읽는다
+            client = anthropic.Anthropic(timeout=LLM_TIMEOUT, max_retries=LLM_MAX_RETRIES)  # ANTHROPIC_API_KEY 환경 변수를 읽는다
         self.client = client
         self.model = model or os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
         self.max_tokens = max_tokens
@@ -63,7 +78,9 @@ class AnthropicProvider:
     def run(self, system: str, history: list, question: str, ws: Workspace, max_steps: int = 8):
         msgs = [{"role": m["role"], "content": m["content"]} for m in history] + [{"role": "user", "content": question}]
         trace = []
+        t0 = time.time()
         for _ in range(max_steps):
+            _check_deadline(t0)
             resp = self.client.messages.create(model=self.model, max_tokens=self.max_tokens, system=system,
                                                messages=msgs, tools=tool_specs_anthropic())
             uses = [b for b in resp.content if getattr(b, "type", None) == "tool_use"]

@@ -124,18 +124,27 @@ def calibrate(bt: pd.DataFrame, keys, pred: str = FINAL, q=(0.1, 0.9), min_n: in
         return cal
     parts = []
     for o in origins[len(origins) // 2:]:
-        tr, te = bt[bt["원점"] < o], bt[bt["원점"] == o]
+        # 원점 o에서 실적을 이미 알던 행만 맞추는 데 쓴다(대상월 ≤ o)
+        tr, te = bt[(bt["원점"] < o) & (bt["대상월"] <= o)], bt[bt["원점"] == o]
         dt_, sc_, po_ = _prepare(tr, keys, pred, shrink)
         c_o = {"keys": keys, "scale": sc_.to_dict(), "pooled": po_, "q": _quantiles(dt_, q, min_n)}
         lo, hi, sc = _bounds(te, c_o)
         r = _log_ratio(te["실적"], te[pred])
         ok = ~np.isnan(r)
-        parts.append((lo[ok] * sc[ok], hi[ok] * sc[ok], r[ok]))
-    lo = np.concatenate([p[0] for p in parts]); hi = np.concatenate([p[1] for p in parts]); r = np.concatenate([p[2] for p in parts])
-    for c in np.arange(0.8, 3.01, 0.05):
-        if np.mean((r >= np.minimum(lo, 0) * c) & (r <= np.maximum(hi, 0) * c)) >= target:
-            break
-    cal["배수"] = float(round(c, 2))
+        parts.append((lo[ok] * sc[ok], hi[ok] * sc[ok], r[ok], te["차수"].to_numpy()[ok]))
+    lo = np.concatenate([p[0] for p in parts]); hi = np.concatenate([p[1] for p in parts])
+    r = np.concatenate([p[2] for p in parts]); h = np.concatenate([p[3] for p in parts])
+
+    def _mult(m):
+        # 1 아래로는 줄이지 않는다: 표본이 적은 앞쪽 원점에서 잡은 배수는 좁게 나오기 쉽다
+        for c in np.arange(1.0, 3.01, 0.05):
+            if np.mean((r[m] >= np.minimum(lo[m], 0) * c) & (r[m] <= np.maximum(hi[m], 0) * c)) >= target:
+                break
+        return float(round(c, 2))
+
+    # 차수마다 따로 맞춘다(먼 달일수록 오차 분포의 꼬리가 길다). 표본이 모자라면 전체 배수를 쓴다
+    overall = _mult(np.ones(len(r), bool))
+    cal["배수"] = {int(k): (_mult(h == k) if (h == k).sum() >= min_n else overall) for k in np.unique(h)}
     return cal
 
 
@@ -144,6 +153,10 @@ def apply(df: pd.DataFrame, cal: dict, pred: str = FINAL) -> pd.DataFrame:
     out = df.copy()
     lo, hi, s = _bounds(out, cal)
     c = cal.get("배수", 1.0)
+    if isinstance(c, dict):  # 차수별 배수(없는 차수는 가장 먼 차수의 배수)
+        c = {int(k): v for k, v in c.items()}
+        cmax = c[max(c)]
+        c = np.array([c.get(int(x), cmax) for x in out["차수"]])
     lo, hi = lo * c, hi * c
     p50 = out[pred].clip(lower=0).values
     out["P50"] = p50
@@ -153,11 +166,15 @@ def apply(df: pd.DataFrame, cal: dict, pred: str = FINAL) -> pd.DataFrame:
 
 
 def coverage_check(bt: pd.DataFrame, keys, split, pred: str = FINAL) -> dict:
-    """split 이전 원점으로 구간을 맞추고 이후 원점에서 실적이 구간에 든 비율을 잰다(정직한 점검)."""
+    """split 이후 원점마다, 그 원점에서 알 수 있던 과거 검증 결과만으로 구간을 다시 맞추고
+    실적이 구간에 든 비율을 잰다(정직한 점검 — 실제 운영처럼 매달 다시 맞추는 방식)."""
     split = P(split)
     train, test = bt[bt["원점"] < split], bt[bt["원점"] >= split]
-    cal = calibrate(train, keys, pred)  # 안에서 다시 앞뒤로 나눠 배수를 잡는다
-    t = apply(test, cal, pred)
+    parts = []
+    for o in sorted(test["원점"].unique()):
+        known = bt[(bt["원점"] < o) & (bt["대상월"] <= o)]  # 원점 o 시점에 실적까지 알던 행
+        parts.append(apply(test[test["원점"] == o], calibrate(known, keys, pred), pred))
+    t = pd.concat(parts)
     by_h = {int(h): coverage(g["P10"], g["P90"], g["실적"]) for h, g in t.groupby("차수")}
     return {"학습 원점": f"{train['원점'].min()}~{train['원점'].max()}", "점검 원점": f"{test['원점'].min()}~{test['원점'].max()}",
             "포함률": coverage(t["P10"], t["P90"], t["실적"]), "차수별": by_h,

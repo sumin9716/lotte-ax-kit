@@ -19,6 +19,11 @@ case "${1:-create}" in
     [ -e "$WT/.venv" ] || ln -s "$MAIN/.venv" "$WT/.venv"
     if [ ! -L "$WT/data/raw" ]; then rm -rf "$WT/data/raw"; ln -s "$MAIN/data/raw" "$WT/data/raw"; fi
     mkdir -p "$WT/outputs"
+    # 링크 때문에 git 상태가 더러워지지 않게(실수로 README 삭제를 커밋하지 않도록)
+    git -C "$WT" update-index --skip-worktree data/raw/README.md
+    EX="$(git rev-parse --git-common-dir)/info/exclude"; mkdir -p "$(dirname "$EX")"
+    grep -qx '/.venv' "$EX" 2>/dev/null || echo '/.venv' >> "$EX"
+    grep -qx '/data/raw' "$EX" 2>/dev/null || echo '/data/raw' >> "$EX"
     echo "Codex 작업 폴더: $WT (브랜치 $BR)"
     echo "열기: cd \"$WT\" && codex"
     ;;

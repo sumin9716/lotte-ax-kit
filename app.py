@@ -93,7 +93,7 @@ with tab_over:
     c2.metric("과거 검증 오차(WAPE)", f"{final['WAPE']:.1f}%", f"{final['WAPE'] - base['WAPE']:+.1f}%p vs 전년동월 방식",
               delta_color="inverse")
     c3.metric("구간 포함률(사후 점검, 목표 80%)", f"{cov.get('포함률', float('nan')):.0%}" if cov else "—",
-              help="앞쪽 원점으로 구간을 맞추고 뒤쪽 원점에서 실적이 P10~P90에 든 비율. 최종 구간은 이 차이를 배수로 넓혀 보정해요.")
+              help="점검 기간의 매 원점마다, 그 시점까지 실적이 나온 과거 검증 결과만으로 구간 폭(배수)을 다시 맞춘 뒤, 실적이 P10~P90에 든 비율이에요. 실제 운영처럼 매달 다시 맞추는 방식이에요.")
     c4.metric("확인이 필요한 예측", f"{len(alerts) if alerts is not None else 0}건")
 
     left, right = st.columns([1.1, 1])

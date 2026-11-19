@@ -28,6 +28,18 @@
           }
         ]
       }
+    ],
+    "TeammateIdle": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.venv/bin/python \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/task_gate.py",
+            "timeout": 360,
+            "statusMessage": "품질 검사 중(문법·원본·어댑터·테스트)"
+          }
+        ]
+      }
     ]
   }
 }

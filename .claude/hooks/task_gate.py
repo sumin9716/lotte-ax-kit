@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""품질 검사 훅(TaskCompleted): 팀원이 작업을 '완료'로 바꿀 때 검사한다.
+"""품질 검사 훅(TaskCompleted·TeammateIdle): 팀원이 작업을 '완료'로 바꾸거나 쉬러 갈 때 검사한다.
 
 검사: ① 파이썬 문법 ② data/raw 원본 변경 ③ 어댑터(adapters/contest.py가 있으면 표준 테이블 점검) ④ 테스트(pytest)
 - 실패하면 exit 2 → 완료가 막히고 이유가 팀원에게 전달된다.
@@ -89,7 +89,7 @@ def main():
     if (ROOT / ".claude" / "gate_off").exists():
         return 0
     os.environ.setdefault("DEVELOPER_DIR", "/Library/Developer/CommandLineTools")
-    task = str(d.get("task_id") or d.get("task_subject") or "?")
+    task = str(d.get("task_id") or d.get("task_subject") or f"idle:{d.get('teammate_name') or '?'}")
     who = d.get("teammate_name") or "?"
 
     problems = []

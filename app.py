@@ -44,6 +44,26 @@ def theme(chart: alt.Chart) -> alt.Chart:
             .configure_view(stroke=None))
 
 
+def fmt_band_mult(meta: dict) -> str:
+    """run_meta의 '구간_배수'를 문구로. 없거나 형식이 이상하면 빈 문자열."""
+    try:
+        v = (meta or {}).get("구간_배수")
+        if isinstance(v, bool) or v is None:
+            return ""
+        if isinstance(v, (int, float)):
+            return f"구간 배수 {v:g}"
+        if isinstance(v, dict):
+            parts = []
+            for k in sorted(v, key=lambda x: int(x) if str(x).isdigit() else 99):
+                x = v[k]
+                if isinstance(x, (int, float)) and not isinstance(x, bool) and str(k).isdigit():
+                    parts.append(f"M+{int(k)} {x:g}")
+            return "차수별 구간 배수: " + " · ".join(parts) if parts else ""
+    except Exception:
+        pass
+    return ""
+
+
 @st.cache_resource(show_spinner=False)
 def load_ws(path: str, stamp: float) -> Workspace:
     return Workspace(path)
@@ -93,7 +113,8 @@ with tab_over:
     c2.metric("과거 검증 오차(WAPE)", f"{final['WAPE']:.1f}%", f"{final['WAPE'] - base['WAPE']:+.1f}%p vs 전년동월 방식",
               delta_color="inverse")
     c3.metric("구간 포함률(사후 점검, 목표 80%)", f"{cov.get('포함률', float('nan')):.0%}" if cov else "—",
-              help="점검 기간의 매 원점마다, 그 시점까지 실적이 나온 과거 검증 결과만으로 구간 폭(배수)을 다시 맞춘 뒤, 실적이 P10~P90에 든 비율이에요. 실제 운영처럼 매달 다시 맞추는 방식이에요.")
+              help="점검 기간의 매 원점마다, 그 시점까지 실적이 나온 과거 검증 결과만으로 구간 폭(배수)을 다시 맞춘 뒤, 실적이 P10~P90에 든 비율이에요. 실제 운영처럼 매달 다시 맞추는 방식이에요."
+                   + (f" {fmt_band_mult(meta)}" if fmt_band_mult(meta) else ""))
     c4.metric("확인이 필요한 예측", f"{len(alerts) if alerts is not None else 0}건")
 
     left, right = st.columns([1.1, 1])

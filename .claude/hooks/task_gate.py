@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """품질 검사 훅(TaskCompleted·TeammateIdle): 팀원이 작업을 '완료'로 바꾸거나 쉬러 갈 때 검사한다.
 
-검사: ① 파이썬 문법 ② data/raw 원본 변경 ③ 어댑터(adapters/contest.py가 있으면 표준 테이블 점검) ④ 테스트(pytest)
+검사: ① 파이썬 문법 ② data/raw 원본 변경 ③ 어댑터(adapters/contest.py가 있고 data/raw에 자료가 있으면 표준 테이블 점검) ④ 테스트(pytest)
 - 실패하면 exit 2 → 완료가 막히고 이유가 팀원에게 전달된다.
 - 같은 작업이 3번 막히면 경고만 남기고 통과시킨다(무한 반복 방지).
 - 끄기: touch .claude/gate_off  (다시 켜기: rm .claude/gate_off)
@@ -63,7 +63,9 @@ def check_raw() -> list[str]:
 def check_adapter() -> list[str]:
     if not (ROOT / "adapters" / "contest.py").exists():
         return []
-    code = ("import sys; sys.path.insert(0, '.');"
+    if not raw_manifest():  # data/raw에 README.md 말고 자료가 없으면(자료 받기 전·리허설 정리 후) 점검할 대상이 없다
+        return []
+    code =("import sys; sys.path.insert(0, '.');"
             "from adapters import contest; T = contest.build('data/raw'); p = T.validate();"
             "print('\\n'.join(map(str, p))); sys.exit(1 if p else 0)")
     r = subprocess.run([PY, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=240)

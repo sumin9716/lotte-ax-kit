@@ -66,19 +66,79 @@ def check_raw() -> list[str]:
     return []
 
 
+# 어댑터를 별도 프로세스로 돌리고, 결과를 마지막 줄의 JSON 한 줄로 돌려받는다(멈춘 곳·오류·점검 문장)
+ADAPTER_PROBE = r"""
+import json, sys, traceback
+from pathlib import Path
+sys.path.insert(0, '.')
+raw = sys.argv[1]
+out = {"kind": "ok"}
+try:
+    from adapters import contest
+    T = contest.build(raw)
+    p = [str(x) for x in T.validate()]
+    if p:
+        out = {"kind": "validate", "problems": p}
+except BaseException as e:  # 어댑터가 멈춘 곳을 우리 코드(adapters/, kit/) 기준으로 찾는다
+    root = str(Path('.').resolve())
+    frames = [f for f in traceback.extract_tb(e.__traceback__) if f.filename.startswith(root) and '.venv' not in f.filename]
+    own = [f for f in frames if '/adapters/' in f.filename] or frames
+    where = None
+    if own:
+        f = own[-1]
+        where = {"file": str(Path(f.filename).relative_to(root)), "line": f.lineno, "code": (f.line or '').strip()}
+    out = {"kind": "error", "type": type(e).__name__, "msg": str(e)[:300], "where": where}
+print("##GATE##" + json.dumps(out, ensure_ascii=False))
+"""
+
+
+def adapter_problems(raw_dir: str = "data/raw") -> list[str]:
+    """어댑터로 표준 테이블을 만들어 보고, 안 되면 현업이 읽을 수 있는 문장으로 이유를 돌려준다."""
+    r = subprocess.run([PY, "-c", ADAPTER_PROBE, raw_dir], cwd=ROOT, capture_output=True, text=True, timeout=240)
+    marked = [l for l in r.stdout.splitlines() if l.startswith("##GATE##")]
+    if not marked:  # 결과 줄조차 못 남기고 죽은 경우: 출력 끝부분을 그대로 보여 준다
+        if r.returncode == 0:
+            return []
+        tail = (r.stdout + r.stderr).strip().splitlines()[-8:]
+        return ["어댑터 점검을 끝까지 돌리지 못했어요. 출력 끝부분:\n  " + "\n  ".join(tail)]
+    out = json.loads(marked[-1][len("##GATE##"):])
+    if out["kind"] == "ok":
+        return []
+    if out["kind"] == "validate":
+        items = "\n".join(f"  - {x}" for x in out["problems"])
+        return [f"어댑터가 만든 표준 테이블이 형식에 맞지 않아요({len(out['problems'])}건). adapters/contest.py에서 고쳐 주세요:\n{items}"]
+    raw = ROOT / raw_dir
+    files = sorted(str(q.relative_to(raw)) for q in raw.rglob("*") if q.is_file() and q.name != "README.md")
+    shown = ", ".join(files[:8]) + (f" 외 {len(files) - 8}개" if len(files) > 8 else "")
+    lines = [f"어댑터(adapters/contest.py)가 {raw_dir} 자료로 표준 테이블을 만들다가 멈췄어요."]
+    w = out.get("where")
+    if w:
+        lines.append(f"  - 멈춘 곳: {w['file']} {w['line']}행 `{w['code']}`")
+    lines.append(f"  - 오류: {out['type']}: {out['msg']}")
+    lines.append(f"  - {raw_dir}에 있는 파일({len(files)}개): {shown or '없음'}")
+    hint = adapter_hint(out["type"], out["msg"])
+    if hint:
+        lines.append(f"  - 짐작되는 원인: {hint}")
+    return ["\n".join(lines)]
+
+
+def adapter_hint(etype: str, msg: str) -> str:
+    """자주 나오는 오류를 쉬운 말로 푼다(짐작이므로 '짐작되는 원인'으로만 보여 준다)."""
+    if "NoneType" in msg or etype == "FileNotFoundError":
+        return "어댑터가 찾는 파일이 폴더에 없을 때 나는 오류예요. 멈춘 곳 주변에서 어댑터가 찾는 파일 이름 패턴과 폴더의 파일 이름이 맞는지 확인해 주세요."
+    if etype == "KeyError":
+        return f"어댑터가 기대한 열(또는 시트) {msg}이(가) 자료에 없어요. 열 이름이 바뀌었는지 확인해 주세요."
+    if "Worksheet named" in msg:
+        return "어댑터가 기대한 시트가 엑셀 파일에 없어요. 시트 이름을 확인해 주세요."
+    return ""
+
+
 def check_adapter() -> list[str]:
     if not (ROOT / "adapters" / "contest.py").exists():
         return []
     if not raw_manifest():  # data/raw에 README.md 말고 자료가 없으면(자료 받기 전·리허설 정리 후) 점검할 대상이 없다
         return []
-    code =("import sys; sys.path.insert(0, '.');"
-            "from adapters import contest; T = contest.build('data/raw'); p = T.validate();"
-            "print('\\n'.join(map(str, p))); sys.exit(1 if p else 0)")
-    r = subprocess.run([PY, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=240)
-    if r.returncode != 0:
-        msg = (r.stdout + r.stderr).strip().splitlines()[-8:]
-        return ["어댑터 표준 테이블 점검 실패:\n  " + "\n  ".join(msg)]
-    return []
+    return adapter_problems("data/raw")
 
 
 def check_tests() -> list[str]:

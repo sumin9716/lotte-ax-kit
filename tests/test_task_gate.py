@@ -39,3 +39,23 @@ def test_save_counts_keeps_team(tmp_path, monkeypatch):
     assert saved == {"team": "session-aaaaaaaa", "counts": {"4": 1}}
     gate.save_counts({"4": 2}, None, saved)  # 팀을 모르는 호출이 팀 이름을 지우지 않는다
     assert json.loads(gate.STATE.read_text()) == {"team": "session-aaaaaaaa", "counts": {"4": 2}}
+
+
+def test_adapter_failure_message_is_readable(tmp_path):
+    """자료 없이 엉뚱한 파일만 있을 때: 파이썬 오류 꼬리가 아니라 멈춘 곳·오류·폴더의 파일·짐작되는 원인을 보여 준다."""
+    import os
+
+    if not (ROOT / "adapters" / "contest.py").exists():
+        return
+    (tmp_path / "_probe.txt").write_text("probe\n", encoding="utf-8")
+    out = "\n".join(gate.adapter_problems(os.path.relpath(tmp_path, ROOT)))
+    assert "표준 테이블을 만들다가 멈췄어요" in out
+    assert "멈춘 곳: adapters/contest.py" in out
+    assert "_probe.txt" in out
+    assert "Traceback" not in out
+
+
+def test_adapter_hint_for_common_errors():
+    assert "파일이 폴더에 없을 때" in gate.adapter_hint("ValueError", "Invalid file path or buffer object type: <class 'NoneType'>")
+    assert "열" in gate.adapter_hint("KeyError", "'판매량'")
+    assert gate.adapter_hint("ZeroDivisionError", "division by zero") == ""

@@ -143,6 +143,17 @@ class OfflineProvider:
             lines = [f"가정: {' / '.join(r['가정'])}", ""] + [
                 f"- {x['대상월']}: 기준 {x['기준']:,.1f}톤 → 가정 {x['가정']:,.1f}톤 ({x['차이']:+,.1f}톤)" for x in r["대상월별 합계"]]
             return "\n".join(lines + ["", r["주의"]]), trace
+        if re.search(r"권고|생산.*(조정|얼마)|구매|안전재고|발주", q):
+            r = call("recommend_plan", family=family, service_level_pct=None, lead_time_months=None, opening_stock_t=None)
+            if "error" in r:
+                return r["error"], trace
+            lines = ["생산 권고(현행 계획 = 영업 FCST 기준 대비):", ""] + [
+                f"- {x['제품군']} {x['대상월']}: 수요 P50 {x['수요P50']:,.1f}톤(현행 {x['현행수요']:,.1f}톤, {x['수요편차(%)']:+.1f}%) → "
+                f"권고 생산 {x['권고생산']:,.1f}톤, 조정 {x['생산조정(권고−현행)']:+,.1f}톤, 안전재고 {x['안전재고']:,.1f}톤"
+                for x in r["권고"]]
+            if r["알림"]:
+                lines += ["", "편차 알림: " + ", ".join(f"{x['제품군']} {x['대상월']}({x['수요편차(%)']:+.1f}%)" for x in r["알림"])]
+            return "\n".join(lines + ["", "가정: " + " / ".join(r["가정"][:3]), "승인 전에는 계획에 반영하지 않아요."]), trace
         if re.search(r"검증|정확|오차|WAPE|사다리|성능", q, re.I):
             r = call("get_validation", group_by=None)
             lad = r["사다리"]

@@ -77,7 +77,8 @@ def test_every_tool_runs(out_dir):
              "what_if": {"family": "PC", "price_change_pct": 5, "price_apply_month": None, "plan_change_pct": None,
                          "plan_customer": None, "supply_ratio_pct": None, "supply_month": None},
              "search_memos": {"keyword": "인상", "customer": None, "limit": 3},
-             "query_data": {"sql": "select count(*) as n from sales"}, "calculate": {"expression": "1+1"}}
+             "query_data": {"sql": "select count(*) as n from sales"}, "calculate": {"expression": "1+1"},
+             "recommend_plan": {"family": "ABS", "service_level_pct": 95, "lead_time_months": 1, "opening_stock_t": None}}
     assert set(calls) == {t["name"] for t in TOOL_SPECS}
     for name, args in calls.items():
         r = ws.call(name, args)
@@ -163,3 +164,30 @@ def test_grounding_ignores_yearless_dates_but_not_quantities():
     assert not check("선발주가 28% 늘었어요", tool)["grounded"]  # 날짜가 아닌 28은 계속 검사
     assert check("- 10/28, C023: 인상 전 물량 확보", tool)["grounded"]  # 월/일 표기
     assert not check("비율은 28/100이에요", tool)["grounded"]  # 날짜 범위 밖 분수는 계속 검사
+
+
+def test_recommend_plan_invariants(out_dir):
+    from kit.recommend import Assumptions, recommend
+    ws = Workspace(out_dir)
+    a = Assumptions(batch_t=50.0)
+    r = recommend(ws.fc, ws.T, ws.origin, None, a)
+    assert r["권고"] and r["가정"]
+    for x in r["권고"]:
+        assert x["권고생산"] % 50 == 0 and x["권고생산"] >= 0                 # 배치 단위
+        assert x["월말재고(예상)"] >= x["안전재고"] - 1e-6 or x["권고생산"] == 0  # 생산하면 안전재고 이상 남긴다
+    # 현행 수요가 모델 수요와 같으면 생산 조정은 0이어야 한다(재고 효과가 조정에 섞이지 않는지)
+    fc = ws.fc.copy()
+    import pandas as pd
+    plan = fc.groupby(["제품군", "대상월"], as_index=False)["P50"].sum()
+    class T2:
+        sales = ws.T.sales
+        fcst = pd.DataFrame({"작성월": ws.origin, "대상월": plan["대상월"].map(lambda m: pd.Period(str(m), "M")),
+                             "담당자": "x", "거래처코드": "C", "제품군": plan["제품군"], "FCST_톤": plan["P50"]})
+        def has(self, *n):
+            return True
+    same = recommend(fc, T2(), ws.origin, None, a)
+    assert all(abs(x["생산조정(권고−현행)"]) < 1e-6 for x in same["권고"])
+    # 서비스 수준을 올리면 안전재고가 커진다
+    hi = recommend(ws.fc, ws.T, ws.origin, "ABS", Assumptions(service_level=0.99))
+    lo = recommend(ws.fc, ws.T, ws.origin, "ABS", Assumptions(service_level=0.90))
+    assert hi["권고"][0]["안전재고"] > lo["권고"][0]["안전재고"]

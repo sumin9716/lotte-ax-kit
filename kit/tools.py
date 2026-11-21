@@ -72,6 +72,12 @@ TOOL_SPECS = [
          "limit": _nullable("integer", "최대 건수. 기본 10")})},
     {"name": "query_data", "description": "표준 테이블 저장소(SQLite)에 읽기 전용 SELECT를 실행한다. 표: sales, price_notice, supply_issue, backlog, plan, prod_actual, spec, fcst, indicators, memo. 월 열은 'YYYY-MM' 문자열.",
      "parameters": _schema({"sql": {"type": "string", "description": "SELECT 문 하나"}})},
+    {"name": "recommend_plan", "description": "예측 분포(P10·P50·P90)로 제품군별 월 생산 권고·안전재고·원료 구매 조정을 계산한다. 현행 계획(영업 FCST 기준)과의 차이, 편차 알림, 신호별 기여 요인, 가정을 함께 돌려준다. 생산·구매를 얼마나 바꿀지 물으면 쓴다.",
+     "parameters": _schema({
+         "family": _nullable("string", "제품군(ABS, PC, 컴파운드). 전체면 null"),
+         "service_level_pct": _nullable("number", "서비스 수준(%) 예: 95. 기본 95"),
+         "lead_time_months": _nullable("integer", "생산 리드타임(개월). 기본 1"),
+         "opening_stock_t": _nullable("number", "family의 월초 재고(톤)를 알면. 모르면 null(최근 판매로 가정)")})},
     {"name": "calculate", "description": "사칙연산·비율 계산(예: (1200-1000)/1000*100). 숫자를 직접 계산하지 말고 이 도구를 쓴다.",
      "parameters": _schema({"expression": {"type": "string", "description": "계산식"}})},
 ]
@@ -255,6 +261,19 @@ class Workspace:
         a = _derive(a, "예측") if len(a) else a
         return {"건수": len(a), "목록": _records(a.fillna(""), int(limit or 10)),
                 "읽는 법": "구간폭 = P90−P10, 전년동월대비(%) = 예측÷전년동월−1. 그대로 인용한다."}
+
+    def t_recommend_plan(self, family=None, service_level_pct=None, lead_time_months=None, opening_stock_t=None):
+        from .recommend import assumptions_from, recommend
+        a = assumptions_from(service_level=None if service_level_pct is None else float(service_level_pct) / 100,
+                             lead_time=None if lead_time_months is None else int(lead_time_months))
+        if opening_stock_t is not None and family:
+            a.opening_t = {family: float(opening_stock_t)}
+        r = recommend(self.fc, self.T, self.origin, family, a)
+        if "error" in r:
+            return r
+        if family:
+            r["요인"] = {k: v for k, v in r["요인"].items() if k.startswith(family)}
+        return r
 
     def t_what_if(self, family, price_change_pct=None, price_apply_month=None, plan_change_pct=None, plan_customer=None,
                   supply_ratio_pct=None, supply_month=None):

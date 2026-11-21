@@ -11,6 +11,7 @@ import re
 
 NUM = re.compile(r"(?<![\w.])([+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[+-]?\d+(?:\.\d+)?)\s*(%|퍼센트|톤|t\b)?")
 DATE = re.compile(r"\b(19|20)\d{2}[-./년]\s?\d{1,2}(?:[-./월]\s?\d{1,2})?일?|\b(19|20)\d{2}(?:년)?")
+MONTH_DAY = re.compile(r"(?:\d{1,2}월\s?)?\d{1,2}일|\d{1,2}월(?=\s|$|[^\d])")  # 연도 없는 날짜(10월 28일, 28일, 12월)
 
 
 def _collect(obj, out: list):
@@ -34,7 +35,7 @@ def _collect(obj, out: list):
 
 def numbers_in_text(text: str) -> list[tuple[str, float, int, bool]]:
     """(원문, 값, 소수 자릿수, 퍼센트 여부)."""
-    clean = DATE.sub(" ", text)
+    clean = MONTH_DAY.sub(" ", DATE.sub(" ", text))
     clean = re.sub(r"M\+\d", " ", clean)  # 차수 표기
     out = []
     for m in NUM.finditer(clean):

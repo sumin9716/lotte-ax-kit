@@ -153,3 +153,11 @@ def test_grounding_flags_invented_numbers():
     tool = [{"P50": 2209.71, "rate": 0.04}]
     assert check("예측은 2,209.7톤, 인상률 4%", tool)["grounded"]
     assert not check("예측은 2,300톤", tool)["grounded"]
+
+
+def test_grounding_ignores_yearless_dates_but_not_quantities():
+    # 실제 모델 평가에서 나온 오탐: 메모 작성일 2026-10-28을 '10월 28일'로 바꿔 쓰면 28을 근거 없는 숫자로 봤다
+    tool = [{"메모": [{"작성일": "2026-10-28", "내용": "인상 전 물량 확보"}], "P50": 2209.71}]
+    assert check("10월 28일 메모와 14일 공지를 보면 P50은 2,209.7톤이에요", tool)["grounded"]
+    assert not check("10월 28일 메모 기준 물량은 2,300톤이에요", tool)["grounded"]  # 날짜 옆 물량은 계속 검사
+    assert not check("선발주가 28% 늘었어요", tool)["grounded"]  # 날짜가 아닌 28은 계속 검사

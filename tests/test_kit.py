@@ -191,3 +191,22 @@ def test_recommend_plan_invariants(out_dir):
     hi = recommend(ws.fc, ws.T, ws.origin, "ABS", Assumptions(service_level=0.99))
     lo = recommend(ws.fc, ws.T, ws.origin, "ABS", Assumptions(service_level=0.90))
     assert hi["권고"][0]["안전재고"] > lo["권고"][0]["안전재고"]
+
+
+def test_recommend_rejects_bad_inputs_and_labels_mixed_plan(out_dir):
+    from kit.recommend import Assumptions, recommend
+    ws = Workspace(out_dir)
+    for bad in (Assumptions(service_level=1.0), Assumptions(batch_t=0), Assumptions(yield_=0), Assumptions(lead_time=0)):
+        assert "error" in recommend(ws.fc, ws.T, ws.origin, "ABS", bad)
+    assert "error" in ws.call("recommend_plan", {"family": "ABS", "service_level_pct": 100, "lead_time_months": None,
+                                                 "opening_stock_t": None})
+    # 영업 FCST를 한 달만 남기면 나머지 달은 전년동월로 대신했다고 드러나야 한다
+    import copy
+    T2 = copy.copy(ws.T)
+    f = ws.T.fcst
+    keep = f[f["대상월"] == f[f["작성월"] <= ws.origin]["대상월"].max()]
+    object.__setattr__(T2, "fcst", keep) if hasattr(T2, "__dataclass_fields__") else setattr(T2, "fcst", keep)
+    r = recommend(ws.fc, T2, ws.origin, "ABS", Assumptions())
+    srcs = {x["현행계획_출처"] for x in r["권고"]}
+    assert "영업 FCST" in srcs and any("전년동월" in s for s in srcs)
+    assert any("출처가 섞임" in n for n in r["가정"])

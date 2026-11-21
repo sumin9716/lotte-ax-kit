@@ -263,7 +263,8 @@ with tab_alert:
         rdf = pd.DataFrame(rec["권고"])
         for a_ in rec["알림"]:
             st.warning(f"편차 알림: {a_['제품군']} {a_['대상월']} 모델 수요가 현행 계획보다 {a_['수요편차(%)']:+.1f}% → "
-                       f"생산 {a_['생산조정(권고−현행)']:+,.0f}톤 조정 권고")
+                       f"생산 {a_['생산조정(권고−현행)']:+,.0f}톤 조정 권고"
+                       + ("" if a_.get("현행계획_출처") == "영업 FCST" else f" (현행 계획 출처: {a_.get('현행계획_출처')})"))
         show = ["대상월", "차수", "수요P50", "현행수요", "수요편차(%)", "안전재고", "월초재고", "권고생산", "현행생산",
                 "생산조정(권고−현행)", "월말재고(예상)"]
         st.dataframe(rdf[[c for c in show if c in rdf.columns]], hide_index=True, width="stretch")

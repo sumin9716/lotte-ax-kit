@@ -103,6 +103,19 @@ def _drivers(fc: pd.DataFrame, family: str, month: str) -> list[dict]:
 def recommend(fc: pd.DataFrame, T=None, origin=None, family: str | None = None, a: Assumptions | None = None) -> dict:
     """제품군별 월 생산·원료 구매 권고. 반환: {'가정', '권고'(행 목록), '원료', '알림', '요인'}."""
     a = a or Assumptions()
+    bad = []
+    if not 0.5 <= float(a.service_level) < 1:
+        bad.append("서비스 수준은 50% 이상 100% 미만이어야 해요")
+    if not float(a.batch_t) > 0:
+        bad.append("생산 배치는 0보다 커야 해요")
+    if not 0 < float(a.yield_) <= 1:
+        bad.append("수율은 0 초과 1 이하여야 해요")
+    if int(a.lead_time) < 1:
+        bad.append("리드타임은 1개월 이상이어야 해요")
+    if any(float(v) < 0 for v in a.opening_t.values()):
+        bad.append("월초 재고는 음수일 수 없어요")
+    if bad:
+        return {"error": "입력값 확인: " + "; ".join(bad)}
     z = NormalDist().inv_cdf(a.service_level)
     g = _family_month(fc)
     if family:
@@ -111,8 +124,10 @@ def recommend(fc: pd.DataFrame, T=None, origin=None, family: str | None = None, 
         return {"error": f"'{family}' 제품군 예측이 없습니다."}
     origin = origin if origin is not None else pd.Period(min(g["대상월"]), "M") - 1
     g = g.merge(_current_plan(T, fc, origin), on=["제품군", "대상월"], how="left")
-    g["현행계획_출처"] = g["현행계획_출처"].fillna("전년동월")
+    # 영업 FCST가 빠진 제품군·월만 전년동월로 채우고, 섞였다는 사실을 가정과 알림에 드러낸다
+    g["현행계획_출처"] = g["현행계획_출처"].fillna("전년동월(영업 FCST 없음)")
     g["현행계획"] = g["현행계획"].fillna(g["전년동월"])
+    mixed = g[g["현행계획_출처"] != "영업 FCST"]
 
     rows, mats, alerts, drivers = [], [], [], {}
     def _prod(demand, ss, inv):
@@ -143,7 +158,7 @@ def recommend(fc: pd.DataFrame, T=None, origin=None, family: str | None = None, 
             rows.append(row)
             if not math.isnan(dev) and abs(dev) >= a.alert_pct:
                 alerts.append({"제품군": fam, "대상월": r.대상월, "수요편차(%)": round(dev, 1),
-                               "생산조정(권고−현행)": row["생산조정(권고−현행)"]})
+                               "생산조정(권고−현행)": row["생산조정(권고−현행)"], "현행계획_출처": r.현행계획_출처})
             for m, u in a.bom.get(fam, {}).items():
                 mats.append({"제품군": fam, "대상월": r.대상월, "원료": m,
                              "권고소요": round(prod * u / a.yield_, 1),
@@ -151,7 +166,11 @@ def recommend(fc: pd.DataFrame, T=None, origin=None, family: str | None = None, 
                              "구매조정(권고−현행)": round((prod - prod_cur) * u / a.yield_, 1)})
             drivers[f"{fam} {r.대상월}"] = _drivers(fc, fam, r.대상월)
             inv = close
-    return {"가정": a.notes(), "권고": rows, "원료": mats, "알림": alerts, "요인": drivers,
+    notes = a.notes()
+    if len(mixed) and (g["현행계획_출처"] == "영업 FCST").any():
+        notes.append("주의: 영업 FCST가 없는 " + ", ".join(f"{x.제품군} {x.대상월}" for x in mixed.itertuples())
+                     + "은 현행 계획을 전년동월로 대신했어요(출처가 섞임)")
+    return {"가정": notes, "권고": rows, "원료": mats, "알림": alerts, "요인": drivers,
             "읽는 법": "권고생산 = 그달 수요P50 + 안전재고 − 월초재고(배치 단위 올림). 현행생산은 같은 규칙에 영업 FCST를 넣은 값이라 "
                      "생산조정(권고−현행)은 수요 예측 차이에서만 나온다. "
                      "숫자는 가정에 따른 계산이며, 담당자 승인 전에는 계획에 반영하지 않는다."}

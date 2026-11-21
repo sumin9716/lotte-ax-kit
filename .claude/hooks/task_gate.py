@@ -186,6 +186,18 @@ def warn(head: str, text: str) -> None:
         f.write(f"[{stamp}] {head}\n{text}\n\n")
 
 
+def wording(d: dict) -> dict:
+    """막는 메시지에 쓸 말. 쉬러 갈 때(TeammateIdle)와 완료 처리(TaskCompleted)는 상황이 달라 문구를 나눈다."""
+    who = d.get("teammate_name") or "?"
+    idle = d.get("hook_event_name") == "TeammateIdle" or not (d.get("task_id") or d.get("task_subject"))
+    if idle:
+        return {"what": f"팀원 {who}(쉬러 가기 전 검사)", "before": "쉬러 가기 전에 고쳐 주세요",
+                "retry": "다시 턴을 끝내세요", "next": "다음에 턴을 끝낼 때는"}
+    task = str(d.get("task_id") or d.get("task_subject"))
+    return {"what": f"작업 '{task}'({who})", "before": "완료로 바꾸기 전에 고쳐 주세요",
+            "retry": "다시 완료로 바꿔 보세요", "next": "다음 시도는"}
+
+
 def main():
     try:
         d = json.loads(sys.stdin.read() or "{}")
@@ -221,17 +233,18 @@ def main():
     state[task] = n
     save_counts(state, key, saved)
     text = "\n".join(problems)
+    w = wording(d)
     if n > MAX_BLOCKS:
-        warn(f"통과시킴: 작업 '{task}'({who})이 {MAX_BLOCKS}번 막힌 뒤 문제가 남은 채 통과했어요({n}번째 시도).", text)
+        warn(f"통과시킴: {w['what']}가 {MAX_BLOCKS}번 막힌 뒤 문제가 남은 채 통과했어요({n}번째 시도).", text)
         return 0
     if n == MAX_BLOCKS:
-        warn(f"마지막 차단: 작업 '{task}'({who})이 {n}번 막혔어요. 다음 시도는 통과해요.", text)
+        warn(f"마지막 차단: {w['what']}가 {n}번 막혔어요. {w['next']} 통과해요.", text)
         print(f"[품질 검사 {n}/{MAX_BLOCKS} · 마지막 차단] 고칠 수 있으면 고쳐 주세요. 못 고치면 아래 경고를 "
-              f"리드에게 SendMessage로 그대로 전한 뒤 다시 시도하세요. 다음 시도는 문제가 남아 있어도 통과해요.\n"
-              f"[리드에게 전할 경고] 작업 '{task}'({who})이 품질 검사에 {n}번 막혔고, 문제가 남은 채 통과될 거예요:\n{text}",
+              f"리드에게 SendMessage로 그대로 전한 뒤 {w['retry']}. {w['next']} 문제가 남아 있어도 통과해요.\n"
+              f"[리드에게 전할 경고] {w['what']}가 품질 검사에 {n}번 막혔고, 문제가 남은 채 통과될 거예요:\n{text}",
               file=sys.stderr)
         return 2
-    print(f"[품질 검사 {n}/{MAX_BLOCKS}] 완료로 바꾸기 전에 고쳐 주세요:\n{text}", file=sys.stderr)
+    print(f"[품질 검사 {n}/{MAX_BLOCKS}] {w['before']}:\n{text}", file=sys.stderr)
     return 2
 
 

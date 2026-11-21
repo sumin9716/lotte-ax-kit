@@ -59,3 +59,11 @@ def test_adapter_hint_for_common_errors():
     assert "파일이 폴더에 없을 때" in gate.adapter_hint("ValueError", "Invalid file path or buffer object type: <class 'NoneType'>")
     assert "열" in gate.adapter_hint("KeyError", "'판매량'")
     assert gate.adapter_hint("ZeroDivisionError", "division by zero") == ""
+
+
+def test_wording_differs_for_idle_and_completion():
+    idle = gate.wording({"hook_event_name": "TeammateIdle", "teammate_name": "app-engineer"})
+    done = gate.wording({"hook_event_name": "TaskCompleted", "task_id": "4", "teammate_name": "model-engineer"})
+    assert idle["before"] == "쉬러 가기 전에 고쳐 주세요" and "app-engineer" in idle["what"]
+    assert "완료" not in idle["before"] + idle["retry"]
+    assert done["before"] == "완료로 바꾸기 전에 고쳐 주세요" and "작업 '4'(model-engineer)" == done["what"]

@@ -157,6 +157,30 @@ def recommend(fc: pd.DataFrame, T=None, origin=None, family: str | None = None, 
                      "숫자는 가정에 따른 계산이며, 담당자 승인 전에는 계획에 반영하지 않는다."}
 
 
+def validate(r: dict, fc: pd.DataFrame, a: Assumptions, origin=None) -> list[str]:
+    """승인 전 검증 규칙(해결방안: 단위·기간·버전·계층 합계). 문제가 있으면 문장 목록, 없으면 빈 목록 → 승인 차단에 쓴다."""
+    bad = []
+    rows = pd.DataFrame(r.get("권고", []))
+    if not len(rows):
+        return ["권고 결과가 비어 있어요."]
+    if (rows[["권고생산", "안전재고", "수요P50"]] < 0).any().any():
+        bad.append("음수인 생산·안전재고·수요가 있어요.")
+    if ((rows["권고생산"] / a.batch_t) % 1 > 1e-9).any():
+        bad.append(f"권고생산이 배치({a.batch_t:g}톤) 단위가 아니에요.")
+    g = fc.assign(대상월=fc["대상월"].map(str)).groupby(["제품군", "대상월"])["P50"].sum()
+    for x in rows.itertuples(index=False):  # 계층 합계: 제품군 수요 = 예측단위 P50의 합
+        if abs(g.get((x.제품군, x.대상월), float("nan")) - x.수요P50) > 0.5:
+            bad.append(f"{x.제품군} {x.대상월}: 수요 합계가 예측표 합계와 달라요.")
+    if origin is not None:  # 기간: 대상월은 원점 다음 달부터
+        early = rows[rows["대상월"].map(lambda m: pd.Period(m, "M") <= origin)]
+        if len(early):
+            bad.append(f"원점({origin}) 이전 달이 권고에 들어 있어요: {sorted(set(early['대상월']))}")
+    big = rows[rows["권고생산"] > 3 * rows["수요P50"].clip(lower=1)]
+    if len(big):
+        bad.append("권고생산이 수요의 3배를 넘는 달이 있어요(단위·재고 입력 확인).")
+    return bad
+
+
 def assumptions_from(**kw) -> Assumptions:
     a = Assumptions()
     for k, v in kw.items():
@@ -168,4 +192,4 @@ def assumptions_from(**kw) -> Assumptions:
     return a
 
 
-__all__ = ["Assumptions", "recommend", "assumptions_from", "DEFAULT_BOM", "asdict"]
+__all__ = ["Assumptions", "recommend", "validate", "assumptions_from", "DEFAULT_BOM", "asdict"]

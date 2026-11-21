@@ -196,11 +196,39 @@ class OfflineProvider:
         return "\n".join(lines), trace
 
 
+class AutoProvider:
+    """키가 있는 실제 모델을 차례로 시도한다(LLM_PROVIDER가 있으면 그쪽 먼저). 모두 실패하면 예외 → Agent가 오프라인으로.
+    예: OpenAI 크레딧 소진(429)이면 Anthropic으로 넘어간다."""
+
+    def __init__(self, order: list[str]):
+        self.order, self.name, self.model, self.note = order, order[0], "", ""
+
+    def run(self, system, history, question, ws, max_steps=8):
+        errs = []
+        for n in self.order:
+            try:
+                p = OpenAIProvider() if n == "openai" else AnthropicProvider()
+                out = p.run(system, history, question, ws, max_steps)
+                self.name, self.model = p.name, p.model
+                self.note = f"{' / '.join(errs)} → {n}로 답변" if errs else ""
+                return out
+            except Exception as e:  # 다음 제공자로
+                errs.append(f"{n} 실패({type(e).__name__}: {str(e)[:80]})")
+        raise RuntimeError("; ".join(errs))
+
+
 def make_provider(name: str = "auto", model: str | None = None):
-    """'auto'는 OPENAI_API_KEY → ANTHROPIC_API_KEY → 오프라인 순으로 고른다."""
+    """'auto'는 키가 있는 실제 모델을 LLM_PROVIDER → OpenAI → Anthropic 순으로 시도하고, 모두 실패하면 오프라인."""
     name = (name or "auto").lower()
     if name == "auto":
-        name = "openai" if os.getenv("OPENAI_API_KEY") else "anthropic" if os.getenv("ANTHROPIC_API_KEY") else "offline"
+        keyed = [n for n, k in (("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY")) if os.getenv(k)]
+        pref = (os.getenv("LLM_PROVIDER") or "").lower()
+        if pref in keyed:
+            keyed.remove(pref)
+            keyed.insert(0, pref)
+        if len(keyed) > 1 and not model:
+            return AutoProvider(keyed)
+        name = keyed[0] if keyed else "offline"
     if name == "openai":
         return OpenAIProvider(model)
     if name == "anthropic":

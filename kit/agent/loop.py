@@ -41,6 +41,7 @@ class Agent:
         try:
             answer, trace = self.provider.run(system_prompt(), history or [], question, self.ws, max_steps)
             used = self.provider
+            note = getattr(used, "note", "") or ""
         except Exception as e:  # 네트워크·키 문제로 멈추지 않게 오프라인으로 넘긴다
             note = f"{getattr(self.provider, 'name', '?')} 호출 실패({type(e).__name__}: {str(e)[:120]}) → 오프라인 답변"
             used = OfflineProvider()

@@ -27,6 +27,16 @@ if [ "$MODE" = tmux ]; then
   tmux has-session -t ax-team 2>/dev/null && { echo "ax-team 세션이 이미 있어요. 창을 열게요(직접: tmux attach -t ax-team)"; open_win; exit 0; }
   printf '%s' "$PROMPT" > .claude/.team_prompt
   tmux new-session -d -s ax-team -c "$PWD" "claude \"\$(cat .claude/.team_prompt)\"; rm -f .claude/.team_prompt"
+  # 팀 화면 배치: 리드는 왼쪽 큰 칸(55%), 팀원은 오른쪽에 위아래로 쌓는다(main-vertical).
+  # 팀원 칸이 생기거나 닫힐 때마다 다시 맞춘다. 칸은 마우스로 클릭해서 고르고, 그 칸에서 바로 팀원에게 말한다.
+  tmux set-option -t ax-team main-pane-width 55% \; \
+       set-option -t ax-team mouse on \; \
+       set-option -t ax-team pane-border-status top \; \
+       set-option -t ax-team pane-border-format " #{?pane_active,▶ ,}#{pane_index} #{?#{==:#{pane_title},#{host}},#{pane_current_command},#{pane_title}} " \; \
+       set-hook -t ax-team after-split-window "select-layout -t ax-team main-vertical" \; \
+       set-hook -t ax-team pane-exited "select-layout -t ax-team main-vertical" \; \
+       set-hook -t ax-team client-resized "select-layout -t ax-team main-vertical"
+  tmux select-pane -t ax-team -T "리드"
   open_win
   echo "팀 세션을 열고 터미널 창을 띄웠어요. 창을 닫았으면: tmux attach -t ax-team 또는 scripts/attach_team.command 더블클릭 (모니터: http://127.0.0.1:4820)"
 else

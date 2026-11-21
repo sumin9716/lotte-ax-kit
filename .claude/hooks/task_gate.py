@@ -3,10 +3,13 @@
 
 검사: ① 파이썬 문법 ② data/raw 원본 변경 ③ 어댑터(adapters/contest.py가 있고 data/raw에 자료가 있으면 표준 테이블 점검) ④ 테스트(pytest)
 - 실패하면 exit 2 → 완료가 막히고 이유가 팀원에게 전달된다.
-- 같은 작업이 3번 막히면 경고만 남기고 통과시킨다(무한 반복 방지).
+- 같은 작업이 3번 막히면 그다음 시도는 통과시킨다(무한 반복 방지). 3번째 차단 메시지는 팀원에게
+  '이 경고를 리드에게 전하라'고 시키고, 경고는 .claude/gate_warnings.log에도 남긴다.
+  (통과할 때의 출력은 팀원에게도 리드에게도 보이지 않아서, 막는 메시지에 실어 보낸다.)
 - 끄기: touch .claude/gate_off  (다시 켜기: rm .claude/gate_off)
 """
 import hashlib
+from datetime import datetime
 import json
 import os
 import py_compile
@@ -18,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / ".claude" / "gate_state.json"
 MANIFEST = ROOT / ".claude" / "gate_raw.json"
 PY = str(ROOT / ".venv" / "bin" / "python")
-MAX_BLOCKS = 3
+WARNLOG = ROOT / ".claude" / "gate_warnings.log"
+MAX_BLOCKS = 3  # 이만큼 막은 뒤 그다음 시도는 통과
 
 
 def raw_manifest() -> dict:
@@ -83,6 +87,13 @@ def check_tests() -> list[str]:
     return []
 
 
+def warn(head: str, text: str) -> None:
+    """리드가 커밋 전에 볼 경고 기록. 통과(exit 0)할 때의 출력은 아무에게도 안 보여서 파일에 남긴다."""
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with WARNLOG.open("a", encoding="utf-8") as f:
+        f.write(f"[{stamp}] {head}\n{text}\n\n")
+
+
 def main():
     try:
         d = json.loads(sys.stdin.read() or "{}")
@@ -113,10 +124,17 @@ def main():
     state[task] = n
     STATE.write_text(json.dumps(state, ensure_ascii=False))
     text = "\n".join(problems)
-    if n >= MAX_BLOCKS:
-        print(f"[품질 검사] 작업 '{task}'({who})이 {n}번 막혀 경고만 남기고 통과시켜요. 리드가 확인하세요:\n{text}", file=sys.stderr)
+    if n > MAX_BLOCKS:
+        warn(f"통과시킴: 작업 '{task}'({who})이 {MAX_BLOCKS}번 막힌 뒤 문제가 남은 채 통과했어요({n}번째 시도).", text)
         return 0
-    print(f"[품질 검사 {n}/{MAX_BLOCKS - 1}] 완료로 바꾸기 전에 고쳐 주세요:\n{text}", file=sys.stderr)
+    if n == MAX_BLOCKS:
+        warn(f"마지막 차단: 작업 '{task}'({who})이 {n}번 막혔어요. 다음 시도는 통과해요.", text)
+        print(f"[품질 검사 {n}/{MAX_BLOCKS} · 마지막 차단] 고칠 수 있으면 고쳐 주세요. 못 고치면 아래 경고를 "
+              f"리드에게 SendMessage로 그대로 전한 뒤 다시 시도하세요. 다음 시도는 문제가 남아 있어도 통과해요.\n"
+              f"[리드에게 전할 경고] 작업 '{task}'({who})이 품질 검사에 {n}번 막혔고, 문제가 남은 채 통과될 거예요:\n{text}",
+              file=sys.stderr)
+        return 2
+    print(f"[품질 검사 {n}/{MAX_BLOCKS}] 완료로 바꾸기 전에 고쳐 주세요:\n{text}", file=sys.stderr)
     return 2
 
 

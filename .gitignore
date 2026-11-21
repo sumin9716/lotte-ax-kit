@@ -11,4 +11,5 @@ data/raw/*
 .claude/gate_state.json
 .claude/gate_raw.json
 .claude/gate_off
+.claude/gate_warnings.log
 .claude/.team_prompt

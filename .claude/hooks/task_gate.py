@@ -6,6 +6,8 @@
 - 같은 작업이 3번 막히면 그다음 시도는 통과시킨다(무한 반복 방지). 3번째 차단 메시지는 팀원에게
   '이 경고를 리드에게 전하라'고 시키고, 경고는 .claude/gate_warnings.log에도 남긴다.
   (통과할 때의 출력은 팀원에게도 리드에게도 보이지 않아서, 막는 메시지에 실어 보낸다.)
+- 막힌 횟수는 팀(리드 세션)마다 따로 센다. 새 세션에서는 작업 번호가 1부터 다시 시작하므로,
+  기록에 남은 팀 이름이 지금과 다르면 횟수를 비운다(예전 세션의 같은 번호와 섞이지 않게).
 - 끄기: touch .claude/gate_off  (다시 켜기: rm .claude/gate_off)
 """
 import hashlib
@@ -87,6 +89,36 @@ def check_tests() -> list[str]:
     return []
 
 
+def team_key(d: dict) -> str | None:
+    """막힌 횟수를 나눠 셀 기준(팀 = 리드 세션). 알 수 없으면 None(그때는 기록을 비우지 않는다).
+
+    팀원의 session_id는 팀원마다 달라서 기준으로 쓰면 다른 팀원이 훅을 돌릴 때마다 횟수가 지워진다.
+    그래서 리드와 팀원이 함께 받는 team_name('session-<리드 세션 앞 8자>')을 쓴다. 리드 자신의 호출처럼
+    team_name이 없으면 session_id로 같은 꼴을 만든다.
+    """
+    if d.get("team_name"):
+        return str(d["team_name"])
+    if not d.get("teammate_name") and d.get("session_id"):
+        return "session-" + str(d["session_id"])[:8]
+    return None
+
+
+def counts_for(saved: dict, key: str | None) -> dict:
+    """저장된 기록에서 이번 팀의 횟수만 꺼낸다. 팀이 바뀌었으면 빈 기록으로 시작한다."""
+    if "counts" in saved and isinstance(saved.get("counts"), dict):
+        team, counts = saved.get("team"), dict(saved["counts"])
+    else:  # 예전 꼴(작업 → 횟수): 어느 팀 것인지 모른다
+        team, counts = None, {k: v for k, v in saved.items() if isinstance(v, int)}
+    if key is not None and team != key:
+        return {}
+    return counts
+
+
+def save_counts(counts: dict, key: str | None, saved: dict) -> None:
+    team = key if key is not None else saved.get("team") if isinstance(saved.get("counts"), dict) else None
+    STATE.write_text(json.dumps({"team": team, "counts": counts}, ensure_ascii=False))
+
+
 def warn(head: str, text: str) -> None:
     """리드가 커밋 전에 볼 경고 기록. 통과(exit 0)할 때의 출력은 아무에게도 안 보여서 파일에 남긴다."""
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -114,15 +146,20 @@ def main():
         if problems and f is check_syntax:
             break  # 문법이 틀리면 테스트까지 돌릴 필요 없음
 
-    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    try:
+        saved = json.loads(STATE.read_text()) if STATE.exists() else {}
+    except ValueError:
+        saved = {}
+    key = team_key(d)
+    state = counts_for(saved, key)
     if not problems:
         state.pop(task, None)
-        STATE.write_text(json.dumps(state, ensure_ascii=False))
+        save_counts(state, key, saved)
         return 0
 
     n = state.get(task, 0) + 1
     state[task] = n
-    STATE.write_text(json.dumps(state, ensure_ascii=False))
+    save_counts(state, key, saved)
     text = "\n".join(problems)
     if n > MAX_BLOCKS:
         warn(f"통과시킴: 작업 '{task}'({who})이 {MAX_BLOCKS}번 막힌 뒤 문제가 남은 채 통과했어요({n}번째 시도).", text)

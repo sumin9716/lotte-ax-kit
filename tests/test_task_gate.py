@@ -53,6 +53,8 @@ def test_adapter_failure_message_is_readable(tmp_path):
     assert "멈춘 곳: adapters/contest.py" in out
     assert "_probe.txt" in out
     assert "Traceback" not in out
+    if hasattr(__import__("adapters.contest", fromlist=["find"]), "find"):  # 못 찾은 파일 이름 패턴도 보여 준다
+        assert "찾은 파일 이름 패턴" in out and "→ 없음" in out
 
 
 def test_adapter_hint_for_common_errors():

@@ -73,8 +73,16 @@ from pathlib import Path
 sys.path.insert(0, '.')
 raw = sys.argv[1]
 out = {"kind": "ok"}
+seen = []  # 어댑터가 찾은 파일 패턴과 찾았는지([패턴, 있음]). 어댑터에 find(root, pattern)가 있을 때만 기록된다
 try:
     from adapters import contest
+    _find = getattr(contest, "find", None)
+    if callable(_find):
+        def find(root, pattern, *a, **k):
+            hit = _find(root, pattern, *a, **k)
+            seen.append([str(pattern), hit is not None])
+            return hit
+        contest.find = find
     T = contest.build(raw)
     p = [str(x) for x in T.validate()]
     if p:
@@ -87,7 +95,7 @@ except BaseException as e:  # 어댑터가 멈춘 곳을 우리 코드(adapters/
     if own:
         f = own[-1]
         where = {"file": str(Path(f.filename).relative_to(root)), "line": f.lineno, "code": (f.line or '').strip()}
-    out = {"kind": "error", "type": type(e).__name__, "msg": str(e)[:300], "where": where}
+    out = {"kind": "error", "type": type(e).__name__, "msg": str(e)[:300], "where": where, "patterns": seen}
 print("##GATE##" + json.dumps(out, ensure_ascii=False))
 """
 
@@ -116,6 +124,11 @@ def adapter_problems(raw_dir: str = "data/raw") -> list[str]:
         lines.append(f"  - 멈춘 곳: {w['file']} {w['line']}행 `{w['code']}`")
     lines.append(f"  - 오류: {out['type']}: {out['msg']}")
     lines.append(f"  - {raw_dir}에 있는 파일({len(files)}개): {shown or '없음'}")
+    pats = out.get("patterns") or []
+    if pats:  # 못 찾은 패턴을 앞에. 멈추기 전까지 찾은 것만 나온다(뒤에서 찾을 패턴은 아직 모름)
+        pats = sorted({(a, b) for a, b in pats}, key=lambda t: t[1])[:6]
+        lines.append("  - 어댑터가 멈추기 전까지 찾은 파일 이름 패턴: "
+                     + ", ".join(f"`{a}` → {'있음' if b else '없음'}" for a, b in pats))
     hint = adapter_hint(out["type"], out["msg"])
     if hint:
         lines.append(f"  - 짐작되는 원인: {hint}")
@@ -125,7 +138,7 @@ def adapter_problems(raw_dir: str = "data/raw") -> list[str]:
 def adapter_hint(etype: str, msg: str) -> str:
     """자주 나오는 오류를 쉬운 말로 푼다(짐작이므로 '짐작되는 원인'으로만 보여 준다)."""
     if "NoneType" in msg or etype == "FileNotFoundError":
-        return "어댑터가 찾는 파일이 폴더에 없을 때 나는 오류예요. 멈춘 곳 주변에서 어댑터가 찾는 파일 이름 패턴과 폴더의 파일 이름이 맞는지 확인해 주세요."
+        return "어댑터가 찾는 파일이 폴더에 없을 때 나는 오류예요. 위에 '없음'으로 나온 패턴에 맞는 파일이 폴더에 있는지, 파일 이름이 바뀌지 않았는지 확인해 주세요."
     if etype == "KeyError":
         return f"어댑터가 기대한 열(또는 시트) {msg}이(가) 자료에 없어요. 열 이름이 바뀌었는지 확인해 주세요."
     if "Worksheet named" in msg:

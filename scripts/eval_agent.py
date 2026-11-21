@@ -67,10 +67,12 @@ def main():
         for s in c.get("포함", []):
             if s not in r["answer"]:
                 why.append(f"'{s}' 없음")
+        info = []
         if r["note"]:
-            why.append(r["note"][:60])
+            # 오프라인으로 떨어진 경우만 실패. 다른 실제 모델로 넘어가 답했으면 기록만 한다(설정 문제 알림)
+            (why if r["provider"] == "offline" and a.provider != "offline" else info).append(r["note"][:60])
         rows.append({"질문": q, "도구": ", ".join(tools) or "-", "도구오류": ", ".join(errs) or "", "근거": "✓" if r["grounding"]["grounded"] else "✗",
-                     "초": r["seconds"], "통과": "✓" if not why else "✗", "이유": "; ".join(why) or c.get("메모", "")})
+                     "초": r["seconds"], "통과": "✓" if not why else "✗", "이유": "; ".join(why + info) or c.get("메모", "")})
     df = pd.DataFrame(rows)
     rate = (df["통과"] == "✓").mean()
     head = [f"# Agent 평가 ({agent.provider.name} {getattr(agent.provider, 'model', '')})", "",

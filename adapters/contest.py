@@ -134,6 +134,13 @@ def build(root, log: clean.CleaningLog | None = None) -> Tables:
                              "담당자": f["담당자"], "거래처코드": f["거래처코드"], "제품군": fam,
                              "FCST_톤": f["FCST_톤"].map(clean.to_number)})
         assert fam.notna().all(), "FCST 그레이드코드 중 품목마스터에 없는 코드가 있음"
+        # 원본은 그레이드 단위 행인데 표준 fcst의 단위는 거래처×제품군이다. 그대로 두면 kit/fcst.with_actuals가
+        # 제품군 실적을 그레이드 행마다 붙여 실적이 2배 가까이 부풀고(Bias -45%처럼 보임) 편향 보정이 상한(1.5)에 걸린다.
+        # 근거: 영업FCST_이력 안내 시트 "거래처·그레이드별 판매 전망", 표준 판매 실적은 거래처×제품군 합계.
+        n0, t0 = len(fcst), fcst["FCST_톤"].sum()
+        log.step("[FCST] 원본(그레이드 단위, 앞 단계와 별개 자료)", fcst.rename(columns={"FCST_톤": "톤"}), "영업FCST_이력.xlsx")
+        fcst = fcst.groupby(["작성월", "대상월", "차수", "담당자", "거래처코드", "제품군"], as_index=False, dropna=False)["FCST_톤"].sum(min_count=1)
+        log.step("[FCST] 거래처×제품군 합산", fcst.rename(columns={"FCST_톤": "톤"}), f"{n0}행 → {len(fcst)}행, 합계 {t0:,.0f}톤 유지")
 
     mp = find(root, "*영업메모*.csv")
     memo = io.read_csv_any(mp)[["작성일", "담당자", "거래처코드", "구분", "내용"]] if mp else None

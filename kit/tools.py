@@ -259,7 +259,8 @@ class Workspace:
     def t_list_alerts(self, limit=None):
         a = self.alerts if self.alerts is not None else pd.DataFrame()
         a = _derive(a, "예측") if len(a) else a
-        return {"건수": len(a), "목록": _records(a.fillna(""), int(limit or 10)),
+        rows = _records(a.fillna(""), int(limit or 10))
+        return {"건수": len(a), "표시건수": len(rows), "나머지건수": len(a) - len(rows), "목록": rows,
                 "읽는 법": "구간폭 = P90−P10, 전년동월대비(%) = 예측÷전년동월−1. 그대로 인용한다."}
 
     def t_recommend_plan(self, family=None, service_level_pct=None, lead_time_months=None, opening_stock_t=None):

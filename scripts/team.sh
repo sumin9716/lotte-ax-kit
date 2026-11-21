@@ -39,9 +39,11 @@ if [ "$MODE" = tmux ]; then
        set-option -t ax-team mouse on \; \
        set-option -t ax-team pane-border-status top \; \
        set-option -t ax-team pane-border-format " #{?pane_active,▶ ,}#{pane_index} #{?#{==:#{pane_title},#{host}},#{pane_current_command},#{pane_title}} " \; \
-       set-hook -t ax-team after-split-window "select-layout -t ax-team main-vertical" \; \
-       set-hook -t ax-team pane-exited "select-layout -t ax-team main-vertical" \; \
-       set-hook -t ax-team client-resized "select-layout -t ax-team main-vertical"
+       set-option -t ax-team allow-set-title off \; \
+       set-hook -t ax-team after-split-window "run-shell -b '$PWD/scripts/team_layout.sh ax-team 1.5'" \; \
+       set-hook -t ax-team pane-exited "run-shell -b '$PWD/scripts/team_layout.sh ax-team 0.5'" \; \
+       set-hook -t ax-team client-resized "run-shell -b '$PWD/scripts/team_layout.sh ax-team 0.3'"
+  # Claude Code는 칸을 만든 뒤 크기를 바꾸고 제목을 세션 이름으로 덮어쓴다 → 잠깐 뒤 배치를 다시 맞추고 역할 이름을 붙인다(team_layout.sh)
   tmux select-pane -t ax-team -T "리드"
   open_win
   echo "팀 세션을 열고 터미널 창을 띄웠어요. 창을 닫았으면: tmux attach -t ax-team 또는 scripts/attach_team.command 더블클릭 (모니터: http://127.0.0.1:4820)"

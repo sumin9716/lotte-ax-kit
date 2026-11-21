@@ -67,7 +67,9 @@ def _current_plan(T, fc: pd.DataFrame, origin) -> pd.DataFrame:
     if T is not None and T.has("fcst"):
         f = T.fcst.copy()
         f = f[f["작성월"] <= origin]
-        f = f.sort_values("작성월").groupby(["거래처코드", "제품군", "대상월"]).tail(1)
+        # 키마다 가장 최신 작성월을 고르고, 그 작성월의 행은 모두 더한다(그레이드 단위처럼 한 키에 여러 행이어도 버리지 않게)
+        latest = f.groupby(["거래처코드", "제품군", "대상월"])["작성월"].transform("max")
+        f = f[f["작성월"] == latest]
         # 값이 모두 비어 있으면 0이 아니라 빈 값으로 남겨, 아래에서 '전년동월 대신'으로 표시되게 한다
         p = (f.groupby(["제품군", "대상월"])["FCST_톤"].sum(min_count=1).reset_index().rename(columns={"FCST_톤": "현행계획"}))
         p["대상월"] = p["대상월"].map(str)

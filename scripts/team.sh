@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 에이전트 팀 시작: 리드 Claude Code를 팀 프롬프트와 함께 연다.
 #   bash scripts/team.sh "작업 내용"          # 지금 터미널에서(팀원은 한 창 안에서 전환)
-#   bash scripts/team.sh tmux "작업 내용"     # tmux 세션 ax-team 에서(팀원마다 칸이 나뉨)
+#   bash scripts/team.sh tmux "작업 내용"     # tmux 세션 ax-team 에서(팀원마다 칸이 나뉨, 맥이면 터미널 창이 자동으로 열림)
+#   NO_ATTACH_WINDOW=1 bash scripts/team.sh tmux "..."   # 창 없이 백그라운드로만
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}  # Xcode 라이선스 미동의 우회
@@ -20,10 +21,14 @@ $TASK"
 if [ "$MODE" = tmux ]; then
   command -v tmux >/dev/null || { echo "tmux가 없어요: brew install tmux"; exit 1; }
   if [ -n "${TMUX:-}" ]; then exec claude "$PROMPT"; fi
-  tmux has-session -t ax-team 2>/dev/null && { echo "ax-team 세션이 이미 있어요: tmux attach -t ax-team"; exit 0; }
+  open_win() {  # 맥이면 터미널 창을 열어 세션에 붙인다(.command 파일은 터미널 조작 권한 없이도 열린다)
+    [ "$(uname)" = Darwin ] && [ -z "${NO_ATTACH_WINDOW:-}" ] && open scripts/attach_team.command 2>/dev/null || true
+  }
+  tmux has-session -t ax-team 2>/dev/null && { echo "ax-team 세션이 이미 있어요. 창을 열게요(직접: tmux attach -t ax-team)"; open_win; exit 0; }
   printf '%s' "$PROMPT" > .claude/.team_prompt
   tmux new-session -d -s ax-team -c "$PWD" "claude \"\$(cat .claude/.team_prompt)\"; rm -f .claude/.team_prompt"
-  echo "팀 세션을 열었어요. 들어가기: tmux attach -t ax-team   (모니터: http://127.0.0.1:4820)"
+  open_win
+  echo "팀 세션을 열고 터미널 창을 띄웠어요. 창을 닫았으면: tmux attach -t ax-team 또는 scripts/attach_team.command 더블클릭 (모니터: http://127.0.0.1:4820)"
 else
   exec claude "$PROMPT"
 fi

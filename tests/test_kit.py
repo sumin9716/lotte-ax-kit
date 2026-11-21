@@ -224,3 +224,18 @@ def test_recommend_null_fcst_is_labeled_fallback(out_dir):
     r = recommend(ws.fc, T2, ws.origin, "ABS", Assumptions())
     row = next(x for x in r["권고"] if x["대상월"] == str(m))
     assert "전년동월" in row["현행계획_출처"] and row["현행수요"] > 0
+
+
+def test_recommend_current_plan_sums_multiple_rows_per_key(out_dir):
+    # 리허설에서 나온 문제: FCST가 그레이드 단위(한 거래처·제품군·월에 여러 행)면 최신 행 하나만 남겨 합계가 작아졌다
+    import copy
+    from kit.recommend import _current_plan
+    ws = Workspace(out_dir)
+    f = ws.T.fcst
+    f = f[f["작성월"] <= ws.origin]
+    base = _current_plan(ws.T, ws.fc, ws.origin).set_index(["제품군", "대상월"])["현행계획"]
+    half = f.assign(FCST_톤=f["FCST_톤"] / 2)
+    T2 = copy.copy(ws.T)
+    setattr(T2, "fcst", __import__("pandas").concat([half, half], ignore_index=True))  # 같은 키를 두 행으로 쪼갬
+    split = _current_plan(T2, ws.fc, ws.origin).set_index(["제품군", "대상월"])["현행계획"]
+    assert (split - base).abs().max() < 1e-6

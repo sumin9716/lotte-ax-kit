@@ -60,7 +60,7 @@ kickoff · profile-data · build-adapter · trap-hunt · error-autopsy · add-si
 - `docs/ref/본선_준비_정리.md`: 본선 기본 정보, 수요 요인, 리서치 근거, 정한 원칙.
 
 ## 에이전트 팀 + Codex 함께 쓰기(본선 구성)
-- 구성: 리드 1(Claude Code, Fable 5.2 — .claude/settings.json의 model) + 팀원 3(data·model·app-engineer, Sonnet, `.claude/agents/`) + Codex 1(별도 작업 폴더).
+- 구성: 리드 1(Claude Code, Fable 5.2 — .claude/settings.json의 model) + 팀원 3(data·model·app-engineer, Opus, `.claude/agents/`) + Codex 1(별도 작업 폴더).
 - 시작: `bash scripts/team.sh "작업"`(한 창) · `bash scripts/team.sh tmux "작업"`(팀원별 칸). 팀은 기본 꺼짐 — 파일이 갈리는 독립 작업이 셋 이상일 때만 켠다. 어댑터와 첫 바퀴는 혼자, 마감 30분 전엔 팀 종료.
 - 파일 주인: data-engineer = adapters/·kit/clean.py·io.py·profile.py / model-engineer = kit/models.py·backtest.py·intervals.py·fcst.py·indicators.py / app-engineer = app.py·kit/tools.py·kit/agent/·prompts/·.streamlit/ / 리드 = kit/core.py·pipeline.py·tests/·지침·.claude/. 결과물은 outputs/<역할>/. 커밋은 리드만.
 - 품질 검사 훅: 팀원이 작업을 완료로 바꿀 때(TaskCompleted)와 쉬러 갈 때(TeammateIdle) 문법·원본 변경·어댑터·테스트를 검사(`.claude/hooks/task_gate.py`). 같은 작업이 3번 막히면 경고 후 통과. 끄기 `touch .claude/gate_off`.

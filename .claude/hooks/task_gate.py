@@ -9,6 +9,7 @@
 - 막힌 횟수는 팀(리드 세션)마다 따로 센다. 새 세션에서는 작업 번호가 1부터 다시 시작하므로,
   기록에 남은 팀 이름이 지금과 다르면 횟수를 비운다(예전 세션의 같은 번호와 섞이지 않게).
 - 끄기: touch .claude/gate_off  (다시 켜기: rm .claude/gate_off)
+- 결과(통과·막힘·마지막 차단·문제 남은 채 통과)는 에이전트 관제판(127.0.0.1:4820)에도 알린다. 관제판이 꺼져 있으면 그냥 넘어간다.
 """
 import hashlib
 from datetime import datetime
@@ -192,6 +193,19 @@ def save_counts(counts: dict, key: str | None, saved: dict) -> None:
     STATE.write_text(json.dumps({"team": team, "counts": counts}, ensure_ascii=False))
 
 
+def notify(d: dict, result: str, n: int = 0, text: str = "") -> None:
+    """관제판에 검사 결과를 알린다. 실패해도 검사 결과에는 영향이 없다."""
+    try:
+        import urllib.request
+        body = dict(d, hook_event_name="GateResult", result=result, n=n, problems=text,
+                    task=str(d.get("task_subject") or d.get("task_id") or ("쉬러 가기 전 검사" if d.get("teammate_name") else "")))
+        req = urllib.request.Request(os.environ.get("AGENT_MONITOR_URL", "http://127.0.0.1:4820/event"),
+                                     data=json.dumps(body, ensure_ascii=False).encode(), headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=0.7).read()
+    except Exception:
+        pass
+
+
 def warn(head: str, text: str) -> None:
     """리드가 커밋 전에 볼 경고 기록. 통과(exit 0)할 때의 출력은 아무에게도 안 보여서 파일에 남긴다."""
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -240,6 +254,7 @@ def main():
     if not problems:
         state.pop(task, None)
         save_counts(state, key, saved)
+        notify(d, "pass")
         return 0
 
     n = state.get(task, 0) + 1
@@ -249,14 +264,17 @@ def main():
     w = wording(d)
     if n > MAX_BLOCKS:
         warn(f"통과시킴: {w['what']}가 {MAX_BLOCKS}번 막힌 뒤 문제가 남은 채 통과했어요({n}번째 시도).", text)
+        notify(d, "forced", n, text)
         return 0
     if n == MAX_BLOCKS:
         warn(f"마지막 차단: {w['what']}가 {n}번 막혔어요. {w['next']} 통과해요.", text)
+        notify(d, "last", n, text)
         print(f"[품질 검사 {n}/{MAX_BLOCKS} · 마지막 차단] 고칠 수 있으면 고쳐 주세요. 못 고치면 아래 경고를 "
               f"리드에게 SendMessage로 그대로 전한 뒤 {w['retry']}. {w['next']} 문제가 남아 있어도 통과해요.\n"
               f"[리드에게 전할 경고] {w['what']}가 품질 검사에 {n}번 막혔고, 문제가 남은 채 통과될 거예요:\n{text}",
               file=sys.stderr)
         return 2
+    notify(d, "block", n, text)
     print(f"[품질 검사 {n}/{MAX_BLOCKS}] {w['before']}:\n{text}", file=sys.stderr)
     return 2
 

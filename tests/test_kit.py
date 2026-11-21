@@ -210,3 +210,17 @@ def test_recommend_rejects_bad_inputs_and_labels_mixed_plan(out_dir):
     srcs = {x["현행계획_출처"] for x in r["권고"]}
     assert "영업 FCST" in srcs and any("전년동월" in s for s in srcs)
     assert any("출처가 섞임" in n for n in r["가정"])
+
+
+def test_recommend_null_fcst_is_labeled_fallback(out_dir):
+    import copy
+    from kit.recommend import Assumptions, recommend
+    ws = Workspace(out_dir)
+    T2 = copy.copy(ws.T)
+    f = ws.T.fcst.copy()
+    m = f[f["작성월"] <= ws.origin]["대상월"].max()
+    f.loc[(f["대상월"] == m) & (f["제품군"] == "ABS"), "FCST_톤"] = float("nan")
+    setattr(T2, "fcst", f)
+    r = recommend(ws.fc, T2, ws.origin, "ABS", Assumptions())
+    row = next(x for x in r["권고"] if x["대상월"] == str(m))
+    assert "전년동월" in row["현행계획_출처"] and row["현행수요"] > 0

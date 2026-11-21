@@ -68,7 +68,8 @@ def _current_plan(T, fc: pd.DataFrame, origin) -> pd.DataFrame:
         f = T.fcst.copy()
         f = f[f["작성월"] <= origin]
         f = f.sort_values("작성월").groupby(["거래처코드", "제품군", "대상월"]).tail(1)
-        p = f.groupby(["제품군", "대상월"], as_index=False)["FCST_톤"].sum().rename(columns={"FCST_톤": "현행계획"})
+        # 값이 모두 비어 있으면 0이 아니라 빈 값으로 남겨, 아래에서 '전년동월 대신'으로 표시되게 한다
+        p = (f.groupby(["제품군", "대상월"])["FCST_톤"].sum(min_count=1).reset_index().rename(columns={"FCST_톤": "현행계획"}))
         p["대상월"] = p["대상월"].map(str)
         p["현행계획_출처"] = "영업 FCST"
         return p
@@ -125,7 +126,7 @@ def recommend(fc: pd.DataFrame, T=None, origin=None, family: str | None = None, 
     origin = origin if origin is not None else pd.Period(min(g["대상월"]), "M") - 1
     g = g.merge(_current_plan(T, fc, origin), on=["제품군", "대상월"], how="left")
     # 영업 FCST가 빠진 제품군·월만 전년동월로 채우고, 섞였다는 사실을 가정과 알림에 드러낸다
-    g["현행계획_출처"] = g["현행계획_출처"].fillna("전년동월(영업 FCST 없음)")
+    g.loc[g["현행계획"].isna(), "현행계획_출처"] = "전년동월(영업 FCST 없음)"
     g["현행계획"] = g["현행계획"].fillna(g["전년동월"])
     mixed = g[g["현행계획_출처"] != "영업 FCST"]
 

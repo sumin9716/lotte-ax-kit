@@ -161,3 +161,5 @@ def test_grounding_ignores_yearless_dates_but_not_quantities():
     assert check("10월 28일 메모와 14일 공지를 보면 P50은 2,209.7톤이에요", tool)["grounded"]
     assert not check("10월 28일 메모 기준 물량은 2,300톤이에요", tool)["grounded"]  # 날짜 옆 물량은 계속 검사
     assert not check("선발주가 28% 늘었어요", tool)["grounded"]  # 날짜가 아닌 28은 계속 검사
+    assert check("- 10/28, C023: 인상 전 물량 확보", tool)["grounded"]  # 월/일 표기
+    assert not check("비율은 28/100이에요", tool)["grounded"]  # 날짜 범위 밖 분수는 계속 검사

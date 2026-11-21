@@ -41,7 +41,7 @@ TOOL_SPECS = [
          "family": _nullable("string", "제품군(예: ABS, PC, 컴파운드). 모르면 null"),
          "start_month": _nullable("string", "시작월 YYYY-MM. 기본은 최근 12개월"),
          "end_month": _nullable("string", "종료월 YYYY-MM. 기본은 마지막 실적월")})},
-    {"name": "get_forecast", "description": "확정된 예측(P10·P50·P90)과 사다리 단계별 값, 사건 표시를 조회한다.",
+    {"name": "get_forecast", "description": "확정된 예측(P10·P50·P90)과 구간폭, 전년동월·최근3개월 대비(%), 사건 표시를 조회한다.",
      "parameters": _schema({
          "unit": _nullable("string", "예측 단위. 전체면 null"),
          "family": _nullable("string", "제품군. 전체면 null"),
@@ -51,10 +51,10 @@ TOOL_SPECS = [
          "unit": {"type": "string", "description": "예측 단위"},
          "family": {"type": "string", "description": "제품군"},
          "target_month": {"type": "string", "description": "대상월 YYYY-MM"}})},
-    {"name": "get_validation", "description": "과거 검증 결과: 신호를 하나씩 더할 때의 오차(사다리 표) 또는 묶음별 오차.",
+    {"name": "get_validation", "description": "과거 검증 결과: 신호를 하나씩 더할 때의 오차(사다리 표, 전년동월 대비 개선폭·감소율 포함, 차수별) 또는 묶음별 오차.",
      "parameters": _schema({
          "group_by": _nullable("string", "null이면 사다리 표. 묶음별로 보려면 '예측단위', '제품군', '차수' 중 하나")})},
-    {"name": "list_alerts", "description": "사람이 확인해야 할 예측(가격 공지 전후, 공급 제약, 스펙 전환, 전년 대비 급변, 넓은 구간)과 이유.",
+    {"name": "list_alerts", "description": "사람이 확인해야 할 예측(가격 공지 전후, 공급 제약, 스펙 전환, 전년 대비 급변, 넓은 구간)과 이유. 구간폭·전년동월대비(%) 포함.",
      "parameters": _schema({"limit": _nullable("integer", "최대 건수. 기본 10")})},
     {"name": "what_if", "description": "가정을 바꿔 다시 예측한다: 가격 변동 공지 추가, 고객 생산계획 증감, 공급 제약. 기준 예측과 나란히 돌려준다.",
      "parameters": _schema({
@@ -105,6 +105,33 @@ def safe_eval(expr: str) -> float:
 # ------------------------------------------------------------------ 작업 공간
 def _p(x):
     return None if x in (None, "", "null") else pd.Period(str(x)[:7], "M")
+
+
+def _derive(df: pd.DataFrame, pred: str = "P50") -> pd.DataFrame:
+    """모델이 암산하지 않도록 자주 묻는 파생값을 미리 계산해 붙인다(구간 폭, 기준선 대비 %)."""
+    d = df.copy()
+    if {"P10", "P90"} <= set(d.columns):
+        d["구간폭"] = (d["P90"] - d["P10"]).round(1)
+    for base, name in (("전년동월", "전년동월대비(%)"), ("최근3개월평균", "최근3개월대비(%)")):
+        if base in d.columns and pred in d.columns:
+            b = pd.to_numeric(d[base], errors="coerce")
+            d[name] = ((d[pred] / b - 1) * 100).where(b > 0).round(1)
+    return d
+
+
+def _ladder_gain(lad: pd.DataFrame) -> pd.DataFrame:
+    """사다리 표에 '전년동월 대비 개선(%p)'과 '감소율(%)'을 전체·차수별로 붙인다."""
+    d = lad.copy()
+    base = d[d["단계"] == "전년동월"]
+    if not len(base):
+        return d
+    b = base.iloc[0]
+    for c in [c for c in ("WAPE", "M+1", "M+2", "M+3") if c in d.columns]:
+        tag = "" if c == "WAPE" else f" {c}"
+        d[f"전년동월 대비 개선{tag}(%p)"] = (b[c] - d[c]).round(1)
+        if c == "WAPE" and b[c]:
+            d["전년동월 대비 감소율(%)"] = ((b[c] - d[c]) / b[c] * 100).round(1)
+    return d
 
 
 def _records(df: pd.DataFrame, limit=MAX_ROWS) -> list[dict]:
@@ -165,9 +192,13 @@ class Workspace:
         f = self._filter(self.fc, unit, family)
         if target_month:
             f = f[f["대상월"] == str(target_month)[:7]]
-        cols = self.keys + ["대상월", "차수", "P10", "P50", "P90", "사건"]
+        f = _derive(f)
+        cols = self.keys + ["대상월", "차수", "P10", "P50", "P90", "구간폭", "전년동월", "전년동월대비(%)",
+                            "최근3개월평균", "최근3개월대비(%)", "사건"]
+        cols = [c for c in cols if c in f.columns]
         return {"원점": str(self.origin), "단위": "톤", "행수": len(f), "합계_P50": round(float(f["P50"].sum()), 1),
-                "예측": _records(f[cols].fillna(""))}
+                "예측": _records(f[cols].fillna("")),
+                "읽는 법": "구간폭 = P90−P10, 대비(%) = P50÷기준선−1. 이 값들은 그대로 인용하고 다시 계산하지 않는다."}
 
     def t_explain_forecast(self, unit, family, target_month):
         f = self._filter(self.fc, unit, family)
@@ -209,7 +240,8 @@ class Workspace:
         if group_by is None:
             o = self.meta.get("과거검증_원점", [])
             return {"설명": "과거 여러 원점에서 그때 알던 자료로 예측해 본 오차(%). 낮을수록 좋음.",
-                    "원점수": len(o), "원점": o, "사다리": _records(self.ladder),
+                    "원점수": len(o), "원점": o, "사다리": _records(_ladder_gain(self.ladder)),
+                    "읽는 법": "전년동월 대비 개선(%p) = 전년동월 WAPE − 그 단계 WAPE(차수별도 있음), 감소율(%) = 개선 ÷ 전년동월 WAPE.",
                     "단계 뜻": {k: v for k, v in STEP_NOTES.items() if k in set(self.ladder["단계"])}}
         from .backtest import breakdown
         bt = self.bt.copy()
@@ -220,7 +252,9 @@ class Workspace:
 
     def t_list_alerts(self, limit=None):
         a = self.alerts if self.alerts is not None else pd.DataFrame()
-        return {"건수": len(a), "목록": _records(a.fillna(""), int(limit or 10))}
+        a = _derive(a, "예측") if len(a) else a
+        return {"건수": len(a), "목록": _records(a.fillna(""), int(limit or 10)),
+                "읽는 법": "구간폭 = P90−P10, 전년동월대비(%) = 예측÷전년동월−1. 그대로 인용한다."}
 
     def t_what_if(self, family, price_change_pct=None, price_apply_month=None, plan_change_pct=None, plan_customer=None,
                   supply_ratio_pct=None, supply_month=None):

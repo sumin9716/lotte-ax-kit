@@ -205,7 +205,7 @@ def test_recommend_rejects_bad_inputs_and_labels_mixed_plan(out_dir):
     T2 = copy.copy(ws.T)
     f = ws.T.fcst
     keep = f[f["대상월"] == f[f["작성월"] <= ws.origin]["대상월"].max()]
-    object.__setattr__(T2, "fcst", keep) if hasattr(T2, "__dataclass_fields__") else setattr(T2, "fcst", keep)
+    T2["fcst"] = keep
     r = recommend(ws.fc, T2, ws.origin, "ABS", Assumptions())
     srcs = {x["현행계획_출처"] for x in r["권고"]}
     assert "영업 FCST" in srcs and any("전년동월" in s for s in srcs)
@@ -220,7 +220,7 @@ def test_recommend_null_fcst_is_labeled_fallback(out_dir):
     f = ws.T.fcst.copy()
     m = f[f["작성월"] <= ws.origin]["대상월"].max()
     f.loc[(f["대상월"] == m) & (f["제품군"] == "ABS"), "FCST_톤"] = float("nan")
-    setattr(T2, "fcst", f)
+    T2["fcst"] = f
     r = recommend(ws.fc, T2, ws.origin, "ABS", Assumptions())
     row = next(x for x in r["권고"] if x["대상월"] == str(m))
     assert "전년동월" in row["현행계획_출처"] and row["현행수요"] > 0
@@ -236,6 +236,23 @@ def test_recommend_current_plan_sums_multiple_rows_per_key(out_dir):
     base = _current_plan(ws.T, ws.fc, ws.origin).set_index(["제품군", "대상월"])["현행계획"]
     half = f.assign(FCST_톤=f["FCST_톤"] / 2)
     T2 = copy.copy(ws.T)
-    setattr(T2, "fcst", __import__("pandas").concat([half, half], ignore_index=True))  # 같은 키를 두 행으로 쪼갬
+    T2["fcst"] = __import__("pandas").concat([half, half], ignore_index=True)  # 같은 키를 두 행으로 쪼갬
     split = _current_plan(T2, ws.fc, ws.origin).set_index(["제품군", "대상월"])["현행계획"]
     assert (split - base).abs().max() < 1e-6
+
+
+def test_duplicate_keys_flagged_and_fcst_pre_aggregated(out_dir):
+    # 리허설 함정: FCST가 그레이드 단위로 들어와 같은 거래처×제품군 키가 여러 행 → 실적이 여러 번 붙었다
+    import copy
+    import pandas as pd
+    from kit.fcst import with_actuals
+    ws = Workspace(out_dir)
+    f = ws.T.fcst
+    half = f.assign(FCST_톤=f["FCST_톤"] / 2)
+    T2 = copy.copy(ws.T)
+    T2["fcst"] = pd.concat([half, half], ignore_index=True)
+    assert any("fcst: 같은 키" in p for p in T2.validate())          # 1단계에서 바로 보인다
+    assert not any("같은 키" in p for p in ws.T.validate())
+    a, b = with_actuals(ws.T), with_actuals(T2)                         # 붙인 뒤 실적·FCST 합계가 같아야 한다
+    assert len(a) == len(b) and abs(a["실적"].sum() - b["실적"].sum()) < 1e-6
+    assert abs(a["FCST_톤"].sum() - b["FCST_톤"].sum()) < 1e-6

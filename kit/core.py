@@ -31,6 +31,13 @@ def P(x) -> pd.Period:
     return pd.Period(x, "M")
 
 
+# 표준 테이블별로 '한 행 = 이 키 하나'여야 하는 키(sales는 거래 단위라 제외)
+DUP_KEYS = {"fcst": ["작성월", "대상월", "담당자", "거래처코드", "제품군"], "backlog": ["기준월", "거래처코드", "제품군"],
+            "plan": ["작성월", "대상월", "End Customer", "모델군"], "prod_actual": ["월", "End Customer", "모델군"],
+            "price_notice": ["공지월", "적용월", "제품군"], "supply_issue": ["발생월", "제품군"],
+            "indicators": ["지표", "기준월", "발표월"]}
+
+
 class Tables(dict):
     """표준 테이블 묶음. 없는 테이블은 None을 돌려준다."""
 
@@ -95,6 +102,18 @@ class Tables(dict):
                 problems.append(f"sales.톤(정상 판매)에 빈 값이 {int(ok['톤'].isna().sum())}개 있습니다.")
             if (ok["톤"] < 0).any():
                 problems.append(f"sales.톤(정상 판매)에 음수가 {int((ok['톤'] < 0).sum())}개 있습니다(반품이 섞였는지 확인).")
+        # 키 단위 = 원본 행 단위인가: 판매 외 자료가 더 잘게(예: 그레이드 단위) 들어오면 붙일 때 실적이 여러 번 붙는다
+        for name, key in DUP_KEYS.items():
+            df = self.get(name)
+            if df is None or not isinstance(df, pd.DataFrame) or not len(df):
+                continue
+            kk = [c for c in key if c in df.columns]
+            if len(kk) < 2:
+                continue
+            d = int(df.duplicated(kk).sum())
+            if d:
+                problems.append(f"{name}: 같은 키({', '.join(kk)})가 {d}행 중복돼요. 더 잘게 나뉜 원본(그레이드 등)이면 "
+                                f"어댑터에서 이 키로 합산하세요(그대로 두면 실적이 여러 번 붙어요).")
         n = self.get("price_notice")
         if n is not None and len(n) and n["변동률"].abs().max() > 1:
             problems.append("price_notice.변동률이 1보다 큽니다. 4%는 0.04로 넣으세요.")

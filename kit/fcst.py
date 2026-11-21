@@ -36,7 +36,11 @@ def with_actuals(T: Tables, keys=KEYS) -> pd.DataFrame:
     s = T.sales[T.sales["구분"].fillna("정상") == "정상"] if "구분" in T.sales.columns else T.sales
     act = s.groupby(list(keys) + ["월"])["톤"].sum().rename("실적").reset_index().rename(columns={"월": "대상월"})
     last = s["월"].max()
-    h = T.fcst[T.fcst["대상월"] <= last].merge(act, on=list(keys) + ["대상월"], how="left")
+    fc = T.fcst[T.fcst["대상월"] <= last]
+    # 같은 키가 여러 행(그레이드 단위 등)이면 먼저 합산한다. 그대로 붙이면 실적이 행마다 붙어 부풀어진다(리허설에서 1.75배)
+    by = [c for c in fc.columns if c != "FCST_톤"]
+    fc = fc.groupby(by, as_index=False, dropna=False)["FCST_톤"].sum(min_count=1)
+    h = fc.merge(act, on=list(keys) + ["대상월"], how="left")
     h["실적"] = h["실적"].fillna(0.0)
     return h
 

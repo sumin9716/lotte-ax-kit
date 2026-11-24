@@ -69,3 +69,102 @@ PY
 ```
 
 </details>
+
+## 2026년 11월 발주의 판정 기준과 발주시차
+
+2026년 9월 생산 실적에 공표 시차 두 달을 더하면 발주월은 2026년 11월이다. 사용자가 발주시차를 두 달로 주면 그 발주가 쓰일 2027년 1~3월의 월별 생산지수를 산술평균한다. 네 시나리오의 평균지수 원값은 모두 **112.70515404557845**다. 기본 폭 10%에서는 110 이상이므로 **앞당김**, 폭 15%에서는 115에 못 미치고 85를 웃돌아 **유지**다.
+
+`judge.now()`는 `scenarios`의 각 행에 아래 값을 반환한다. 판정에 사용한 기준선을 그대로 반환하므로 화면에서도 해당 행의 값을 읽을 수 있다. 발주시차를 주지 않아 `action_now`가 `None`인 경우에도 세 값은 채워진다. [판정 코드와 반환 명세](../src/sense27/judge.py)
+
+| 반환 키 | 정의 | 기본 폭 | 15%로 변경 |
+|---|---|---:|---:|
+| `band_pct` | 조건 변경까지 반영해 이 시나리오에 실제 적용한 판정 폭(%) | 10 | 15 |
+| `advance_threshold` | 평년 지수 100에 폭을 더한 값. 반올림 전 평균이 이 값 이상이면 앞당김 | 110 | 115 |
+| `reduce_threshold` | 평년 지수 100에서 폭을 뺀 값. 반올림 전 평균이 이 값 이하이면 축소 | 90 | 85 |
+
+**판정이 바뀌는 폭은 약 12.7%다.** 도구 원값에서 100을 뺀 경계는 12.705154045578453%다. 폭이 경계와 정확히 같으면 앞당기고, 더 넓으면 유지한다. 따라서 **12.70%는 앞당김, 12.71%는 유지**이고, 정수 폭에서는 **13%부터 유지**다.
+
+| 발주시차 | 목표 생산월 | A 수요 유지 | B 4월 빠른 반동 | C 여름 뒤 긴 반동 | D 작은 선구매·빠른 반동 | 폭 10% 판정 | 폭 15% 판정 |
+|---|---|---:|---:|---:|---:|---|---|
+| 1개월 | 2026-12~2027-02 | 111.87 | 111.87 | 111.87 | 111.87 | 모두 앞당김 | 모두 유지 |
+| 2개월 | 2027-01~2027-03 | 112.71 | 112.71 | 112.71 | 112.71 | 모두 앞당김 | 모두 유지 |
+| 3개월 | 2027-02~2027-04 | 108.89 | 106.86 | 108.89 | 108.02 | 모두 유지 | 모두 유지 |
+
+시차가 세 달이면 반동을 가정한 4월이 평균에 들어간다. 네 경로의 지수는 달라져도 어느 쪽도 앞당김선이나 축소선에 닿지 않는다. 표는 소수 둘째 자리까지 표시했다.
+
+## 일곱 실적 기준월의 예상과 실제 판정
+
+각 기준월까지의 관측으로 당시 발주를 판단하고, 같은 목표 석 달의 실제 생산지수를 나중에 계산해 대조했다. 예상 지수는 두 폭과 네 시나리오에서 같았다. 실제 지수는 월별 생산량을 2021~2024년 같은 달 평균으로 나눈 뒤 100을 곱해 구하고, 세 달을 산술평균했다. 각 폭의 기준선을 실제 지수에 적용한 결과가 일곱 구간 모두 같아서 사후 판정은 한 열에 표시했다.
+
+| 실적 기준월 | 목표 생산월 | 예상 지수 | 10% 판정 | 15% 판정 | 실제 지수 | 사후 판정 | 10% 일치 | 15% 일치 |
+|---|---|---:|---|---|---:|---|---|---|
+| 2025-09 | 2026-01~2026-03 | 108.28 | 유지 | 유지 | 109.19 | 유지 | 예 | 예 |
+| 2025-10 | 2026-02~2026-04 | 110.39 | 앞당김 | 유지 | 109.37 | 유지 | 아니요 | 예 |
+| 2025-11 | 2026-03~2026-05 | 107.17 | 유지 | 유지 | 106.44 | 유지 | 예 | 예 |
+| 2025-12 | 2026-04~2026-06 | 106.50 | 유지 | 유지 | 100.20 | 유지 | 예 | 예 |
+| 2026-01 | 2026-05~2026-07 | 107.09 | 유지 | 유지 | 99.68 | 유지 | 예 | 예 |
+| 2026-02 | 2026-06~2026-08 | 107.48 | 유지 | 유지 | 107.06 | 유지 | 예 | 예 |
+| 2026-03 | 2026-07~2026-09 | 109.04 | 유지 | 유지 | 130.20 | 앞당김 | 아니요 | 아니요 |
+
+10%는 **5/7**, 15%는 **6/7** 일치했다. 차이는 **2025년 10월 기준월의 헛앞당김 한 건**이다. 15%는 일곱 번 모두 유지했고, **2026년 3월 기준월에는 두 규칙 모두 7~9월 생산 급증을 놓쳤다.** 앞선 두 기준월에는 판매 초과율을 각각 한 달, 두 달만 관측했다. 세 달 관측을 갖춘 2025년 11월~2026년 3월의 다섯 기준월로 좁히면 두 규칙 모두 **4/5**다.
+
+인접한 목표 구간은 두 달씩 겹친다. 재생에 쓴 통계는 저장한 판본이므로 실제 지수에 공표 이후의 정정분이 포함될 수 있다. 이 표본에서 10%가 15%보다 나았던 기준월은 없었다. 운영 폭을 정하려면 롯데의 실제 발주시차로 목표 구간을 정하고, 조기 조달의 재고 보유비와 늦은 조달의 결품 비용을 비교해야 한다. [결정 기록 D-01](DECISIONS.md)
+
+<details>
+<summary>저장소 루트에서 기준선·경계 폭·시차별 결과와 기준월별 표를 재현하는 명령</summary>
+
+```bash
+PYTHONPATH=data/sense27/src .venv/bin/python -B - <<'PY'
+from statistics import mean
+from sense27 import baseline, series, tools
+
+latest = "2026-09"
+
+def judgment(lead, band=None, origin=latest):
+    changes = [] if band is None else [{"param": "band_pct", "value": band}]
+    return tools.judge_now(lead_months=lead, as_of=origin, changes=changes)
+
+def target_months(result):
+    order = series.parse_ym(result["order_month"])
+    lead = result["lead_months"]
+    return [series.shift(order, lead + offset) for offset in range(3)]
+
+current = judgment(2)
+index = current["scenarios"][0]["window_index"]
+edge = index - 100
+print("평균지수와 경계 폭", index, edge)
+for width in (12.70, edge, 12.71, 12, 13):
+    print("경계 확인", width, judgment(2, width)["decision"]["now"])
+for lead in (1, 2, 3):
+    for override in (None, 15):
+        result = judgment(lead, override)
+        months = target_months(result)
+        for row in result["scenarios"]:
+            print(result["order_month"], lead, series.ym(months[0]), series.ym(months[-1]),
+                  row["id"], row["band_pct"], row["advance_threshold"], row["reduce_threshold"],
+                  f'{row["window_index"]:.2f}', row["action_now"])
+pending = judgment(None)["scenarios"][0]
+print("시차 미입력", {k: pending[k] for k in ("band_pct", "advance_threshold", "reduce_threshold", "action_now")})
+
+production = series.meti("production", as_of=series.parse_ym(latest))
+normal = baseline.monthly("production")
+for origin in series.month_range((2025, 9), (2026, 3)):
+    results = [judgment(2, band, series.ym(origin)) for band in (None, 15)]
+    months = target_months(results[0])
+    realized = mean(100 * production[m] / normal[m[1]] for m in months)
+    indices = {row["window_index"] for r in results for row in r["scenarios"]}
+    assert len(indices) == 1
+    observations = len(results[0]["observed"]["excess"]["sales_excess_rate_by_month"])
+    print(series.ym(origin), series.ym(months[0]), series.ym(months[-1]),
+          f"{indices.pop():.2f}", f"{realized:.2f}", observations, end=" ")
+    for r in results:
+        row = r["scenarios"][0]
+        actual = ("앞당김" if realized >= row["advance_threshold"] else
+                  "축소" if realized <= row["reduce_threshold"] else "유지")
+        predicted = r["decision"]["now"]
+        print((row["band_pct"], predicted, actual, predicted == actual), end=" ")
+    print()
+PY
+```
+
+</details>

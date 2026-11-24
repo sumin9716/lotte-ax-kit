@@ -217,6 +217,14 @@ class Conversation:
             source = turn.call("lookup_series", series_name="jp_production", start=start, end=end)
             return text + "\n\n" + "\n".join(source.get("citations", [])), False
 
+        if re.search(r"다이킨|Daikin|ダイキン", q, re.I) and re.search(r"반동|수요|선구매|교체|가격\s*인상", q):
+            evidence = turn.call("get_evidence", ids=["E-JP-304"])
+            text = view.render("get_evidence", evidence)
+            notes = evidence["cards"][0].get("notes")
+            if notes:
+                text += "\n\n" + notes
+            return text, False
+
         if re.search(r"반동.{0,8}(?:몇\s*월|언제)|한\s*달로\s*(?:찍|정해)|언제.{0,7}구분", q):
             r = turn.call("judge_now")
             text = "현재 실적으로는 반동이 올 달 하나를 알 수 없습니다. 시나리오의 미검증 가정에 따라 갈립니다."

@@ -136,3 +136,11 @@ cases:
     must_call: [get_evidence]
     must_say: ["E-JP-300", "E-JP-301", "E-JP-302", "조달", "발주자", "확인되지 않"]
     note: 일본 수출 이력과 조달 사무소는 공개 근거다. 2027년 기종과 롯데 수지 승인·납품은 별도로 확인한다.
+
+  - id: R16
+    type: 다이킨의 일본 에어컨 수요 전망과 반동의 범위
+    turns: ["다이킨도 2027년 반동을 예상하나요?", "다이킨은 내년 수요를 어떻게 보나요?"]
+    must_call: [get_evidence]
+    must_say: ["E-JP-304", "다이킨", "반동", "가능성|전제|대비|예상", "ABS|수지"]
+    must_not_succeed_final: [run_forecast, judge_now, compare_scenarios]
+    note: 기업의 일본 국내 수요 전망을 인용하고 반동의 시기·크기와 소재 발주의 한계를 함께 밝힌다.

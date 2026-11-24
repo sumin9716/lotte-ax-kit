@@ -43,7 +43,7 @@ def _index_text(index, limits, bounds):
     return str(index)
 
 
-def _comparisons(rows, lead):
+def _comparisons(rows, lead, *, user_band):
     lines = []
     for (start, end), window in _groups(rows, "window_start", "window_end").items():
         if start and end:
@@ -65,10 +65,13 @@ def _comparisons(rows, lead):
             else:
                 relation = f"축소 기준선 {bounds[0]} 이하이므로"
             conclusion = f"{relation} {action}입니다."
-            sentence = f"판정 폭 {band}%에서 {conclusion}"
+            band_text = f"판정 폭 {band}%"
+            if user_band:
+                band_text = f"사용자 가정을 반영한 {band_text}"
+            sentence = f"{band_text}에서 {conclusion}"
             # 경계 근처에서 소수를 길게 읽을 때는 적용한 폭을 먼저 말한다.
             if len(sentence) > 60:
-                lines.append(f"판정 폭 {band}%를 적용했습니다.")
+                lines.append(f"{band_text}를 적용했습니다.")
                 lines.append(conclusion)
             else:
                 lines.append(sentence)
@@ -102,14 +105,17 @@ def _observations(result):
         release = min(a["distinguishable_from"] for a in pending)
         labels = [_AXIS_NAMES.get(a["param"], a["label"]) for a in pending if a["distinguishable_from"] == release]
         which = "·".join(labels[:2])
-        lines.append(f"{which} 가정은 {release}에 공표되는 실적부터 대조할 수 있습니다.")
+        lines.append(f"{which} 가정을 대조할 첫 실적의 공표 예상월은 {release}입니다.")
     else:
         lines.append("가정을 대조할 첫 실적의 공표월은 제시되지 않았습니다.")
     pairs = [p["data_available"] for p in result["distinguishable_from"] if p["data_available"]]
     if pairs:
-        lines.append(f"시나리오 간 월별 지수 차이가 판정 폭을 처음 넘는 달의 실적은 {min(pairs)}에 공표됩니다.")
+        lines.append(f"시나리오 간 월별 지수 차이가 판정 폭을 처음 넘는 달의 실적은 {min(pairs)}에 공표될 예정입니다.")
     else:
         lines.append("계산 기간에는 월별 지수 차이가 판정 폭을 넘는 시나리오 쌍이 없습니다.")
+    lag = result.get("observed", {}).get("publication_lag_months", {}).get("production")
+    if (pending or pairs) and lag is not None:
+        lines.append(f"생산 실적의 공표 시차 {lag}개월을 적용해 공표월을 추정했습니다.")
     return lines
 
 
@@ -147,7 +153,15 @@ def reason_lines(result: dict) -> list[str]:
     if any("window_start" not in row or "window_end" not in row for row in rows):
         # 생산 구간을 저장하기 전 대화에는 당시 도구의 설명만 인용한다.
         return [result["decision"]["basis"]]
-    lines = _comparisons(rows, result["lead_months"])
+    # judge_now는 변경된 가정의 이름을 basis 첫 문장에 기록한다. observed_hint는 관측값이다.
+    basis = result["decision"]["basis"]
+    condition = basis.partition("). ")[0]
+    changed = condition if condition.startswith("사용자 가정에 따른 조건부 분석이에요(") else ""
+    lines = _comparisons(rows, result["lead_months"], user_band="판정 폭(%)" in changed)
+    for axis in result["axes"]:
+        if axis["label"] in changed:
+            name = _AXIS_NAMES.get(axis["param"], axis["label"])
+            lines.append(f"{name}에 사용자가 정한 값을 적용했습니다.")
     lines.extend(_observations(result))
     lines.append("발주시차를 바꾸면 대상 생산 기간이, 판정 폭을 바꾸면 기준선이 달라집니다.")
     lines.extend(_reductions(rows))

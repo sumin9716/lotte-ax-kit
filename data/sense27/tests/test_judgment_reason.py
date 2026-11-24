@@ -7,6 +7,7 @@ import pytest
 from sense27 import scenarios, tools
 from sense27.agent_app import Conversation
 from sense27.judgment_reason import reason_lines
+from sense27.report_data import build_report
 
 
 def judgment(lead=None, as_of=None, **params):
@@ -29,6 +30,9 @@ def checked_lines(result):
     dates.update(a["distinguishable_from"] for a in result["axes"])
     dates.update(p["data_available"] for p in result["distinguishable_from"])
     numbers = {str(result["lead_months"])}
+    lag = result["observed"].get("publication_lag_months", {}).get("production")
+    if lag is not None:
+        numbers.add(str(lag))
     for row in rows:
         numbers.update(re.findall(r"\d+", row["label"]))
         for key in ("window_index", "advance_threshold", "reduce_threshold", "band_pct"):
@@ -53,9 +57,11 @@ def test_demo_explains_the_same_window_with_each_band(band, decision, comparison
     assert "모든 시나리오의 석 달 평균지수는 112.7입니다." in lines
     assert any(comparison in line and line.endswith(decision + "입니다.") for line in lines)
     assert any(reduction in line for line in lines)
-    assert any("선구매 비율·반동 시작월" in line and "2027-06에 공표" in line for line in lines)
+    assert "선구매 비율·반동 시작월 가정을 대조할 첫 실적의 공표 예상월은 2027-06입니다." in lines
+    assert "생산 실적의 공표 시차 2개월을 적용해 공표월을 추정했습니다." in lines
     if band is None:
-        assert any("처음 넘는 달의 실적은 2027-08에 공표" in line for line in lines)
+        assert any("처음 넘는 달의 실적은 2027-08에 공표될 예정입니다." in line for line in lines)
+        assert not any("사용자 가정을 반영한 판정 폭" in line for line in lines)
         assert "나머지 시나리오에서 2027-11" in lines[-1]
     else:
         assert any("판정 폭을 넘는 시나리오 쌍이 없습니다" in line for line in lines)
@@ -64,7 +70,51 @@ def test_demo_explains_the_same_window_with_each_band(band, decision, comparison
 def comparison_for(label, lines):
     """특정 시나리오의 지수와 바로 이어지는 해당 묶음의 판정 문장을 읽는다."""
     idx = next(i for i, line in enumerate(lines) if label in line and "석 달 평균지수" in line)
-    return lines[idx], next(line for line in lines[idx+1:] if line.startswith("판정 폭 "))
+    return lines[idx], next(line for line in lines[idx+1:] if "판정 폭 " in line)
+
+
+def test_publication_months_use_returned_dates_even_if_lag_is_missing():
+    result = deepcopy(judgment(2))
+    lag = result["observed"]["publication_lag_months"]
+    lag["production"] = 5
+    lines = checked_lines(result)
+    assert "생산 실적의 공표 시차 5개월을 적용해 공표월을 추정했습니다." in lines
+    del lag["production"]
+    without_lag = checked_lines(result)
+    assert without_lag == [line for line in lines if "공표 시차" not in line]
+    assert any("공표 예상월은 2027-06" in line for line in without_lag)
+    assert any("2027-08에 공표될 예정" in line for line in without_lag)
+
+
+def test_reason_for_changed_prebuy_assumption_matches_the_report_and_screen():
+    chat = Conversation(provider="offline")
+    for question, decision in [
+        ("발주시차 3개월, 판정 폭 8%로 지금 발주는?", "갈림"),
+        ("선구매 비율을 0%로 바꾸면 지금 발주는?", "앞당김"),
+        ("왜 앞당김인가요?", "앞당김"),
+    ]:
+        reply = chat.ask(question)
+        call, = [t for t in reply["trace"] if t["tool"] == "judge_now"]
+        result = call["result"]
+        assert result["decision"]["now"] == decision
+        lines = checked_lines(result)
+        assert any("사용자 가정을 반영한 판정 폭 8%" in line for line in lines)
+        changed = "선구매 비율에 사용자가 정한 값을 적용했습니다." in lines
+        assert changed == (decision == "앞당김")
+        assert not any("0%" in line for line in lines)
+        report = build_report(question, reply)
+        section, = [s for s in report["sections"] if s["title"] == "판단 이유"]
+        assert section["items"] == lines
+    assert reply["answer"].startswith("**판단 이유**\n\n" + "\n\n".join(lines))
+
+
+def test_observed_hint_is_not_rendered_as_a_user_value():
+    result = judgment(2, domestic_share_up=0.269)
+    observed = next(a for a in result["axes"] if a["param"] == "domestic_share_up")
+    assert observed["observed_hint"] != 0.269
+    lines = checked_lines(result)
+    assert "일본 내 생산 몫에 사용자가 정한 값을 적용했습니다." in lines
+    assert not any(str(observed["observed_hint"]) in line or "0.269" in line for line in lines)
 
 
 def test_split_groups_each_index_under_its_own_action():

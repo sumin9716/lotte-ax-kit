@@ -8,12 +8,10 @@ from __future__ import annotations
 import statistics as st
 
 from . import baseline, series
-from .series import shift, ym
+from .series import PUBLICATION_LAG, shift, ym
 
 PREBUY_START = (2025, 9)   # 출하가 전년비 증가로 돌아선 첫 달 (근거 E-JP-022)
 COVER_YEARS = (2023, 2024, 2025)  # 재고 보유 수준이 달랐던 2021~2022년은 평년에서 뺀다 (근거 E-JP-006)
-# 2026-11-24에 받을 수 있었던 최신 월: 생산·수입 9월분, 출하 10월분 → 공표 시차(개월)
-PUBLICATION_LAG = {"production": 2, "imports": 2, "shipments": 1}
 
 
 def _reading(value: float, low: float, high: float, label: str) -> str:
@@ -126,15 +124,8 @@ def observed(as_of: str | None = None) -> dict:
     else:
         # 최신 카드에는 이후 달의 수치가 함께 적혀 있다. 재생의 출처는 계산에 실제 사용한 시계열이다.
         out["series_sources"] = [
-            {"publisher": "일본 경제산업성", "dataset": "생산동태통계 실내기 4.0kW 이하",
-             "file": "data/series/japan_ac_production_monthly_meti.csv", "through": ym(production_month),
-             "url": "https://www.meti.go.jp/statistics/tyo/seidou/result/ichiran/08_seidou.html",
-             "expected_release_month": ym(shift(production_month, PUBLICATION_LAG["production"]))},
-            {"publisher": "UN Comtrade", "dataset": "일본 신고 에어컨 수입 HS 841510",
-             "file": "data/series/jp_ac_imports_monthly_by_origin_comtrade.csv", "through": ym(imports_month),
-             "url": "https://comtradeapi.un.org/public/v1/preview/C/M/HS?reporterCode=392&cmdCode=841510"
-                    f"&flowCode=M&period={imports_month[0]:04d}{imports_month[1]:02d}",
-             "expected_release_month": ym(shift(imports_month, PUBLICATION_LAG["imports"]))},
+            series.period_source("jp_production", production_month),
+            series.period_source("jp_imports", imports_month),
         ]
         out["notes"].append("재생은 저장된 통계에서 귀속월까지 잘라 재계산했다. 공표 예상월은 공표 시차를 더한 달이다. "
                             "당시 공표본을 보관하지 않아 이후 개정 여부는 확인할 수 없다.")

@@ -17,10 +17,6 @@ sys.path.insert(0, str(ROOT / "src"))  # PYTHONPATH 없이도 실행되게
 from sense27 import evidence, scenarios, series, tools  # noqa: E402
 
 
-def _implemented(name: str, args: dict) -> bool:
-    return not tools.dispatch(name, args).get("not_implemented")
-
-
 def main() -> int:
     strict = "--strict" in sys.argv
     probs: list[str] = []
@@ -47,8 +43,8 @@ def main() -> int:
         if source not in ids:
             probs.append(f"시계열 {name}: 출처 근거 id {source} 없음")
 
-    engine = {"① 전망 엔진": _implemented("run_forecast", {"scenario_id": doc["scenarios"][0]["id"]}),
-              "② 판정 도구": _implemented("judge_now", {})}
+    engine = {"① 전망 엔진": tools.dispatch("run_forecast", {"scenario_id": doc["scenarios"][0]["id"]}),
+              "② 판정 도구": tools.dispatch("judge_now", {})}
 
     by_ver = collections.Counter(c["verification"] for c in cards)
     no_date = sum(1 for c in cards if c.get("published") is None)
@@ -59,17 +55,21 @@ def main() -> int:
     print(f"캘린더 미검증 일정 {cal_unverified}/{len(cal['events'])}")
     print("통계 최신 월: 생산 " + series.ym(max(series.meti('production'))) + ", 수입 " + series.ym(max(series.imports()))
           + ", 한국 ABS 수출 " + series.ym(max(series.kr_abs_exports())))
-    for label, ok in engine.items():
-        print(f"{label}: {'구현됨' if ok else '미구현 (make accept로 합격 기준 확인)'}")
+    for label, result in engine.items():
+        if result.get("not_implemented"):
+            print(f"{label}: 미구현")
+            if strict:
+                probs.append(f"[strict] {label} 미구현")
+        elif "error" in result:
+            probs.append(f"{label} 실행 오류: {result['error']}")
+        else:
+            print(f"{label}: 실행 확인")
 
     if strict:
         if by_ver.get("snippet_only"):
             probs.append(f"[strict] 스니펫만 확인한 근거 {by_ver['snippet_only']}건")
         if unverified:
             probs.append(f"[strict] 미검증 가정 {len(unverified)}개")
-        for label, ok in engine.items():
-            if not ok:
-                probs.append(f"[strict] {label} 미구현")
 
     if probs:
         print(f"\n문제 {len(probs)}건:")

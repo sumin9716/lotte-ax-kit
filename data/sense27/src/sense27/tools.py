@@ -20,7 +20,15 @@ CALENDAR_PATH = Path(__file__).resolve().parents[2] / "data" / "calendar" / "eve
 
 def lookup_series(series_name: str, start: str | None = None, end: str | None = None, partner: str | None = None) -> dict:
     out = series.lookup(series_name, start, end, partner)
-    out["citations"] = [evidence.cite(c) for c in evidence.get_evidence([out["source"]]) if "error" not in c]
+    if out["source"]:
+        out["citations"] = [evidence.cite(c) for c in evidence.get_evidence([out["source"]]) if "error" not in c]
+    else:
+        out["citations"] = []
+        for source in out["series_sources"]:
+            release = source["expected_release_month"]
+            timing = f"공표 예상월 {release}" if release else "공표 시차 미확인"
+            out["citations"].append(f"{source['publisher']} · {source['dataset']} ({source['unit']}) · "
+                                    f"실적 귀속월 {source['through']}까지 · {timing} — {source['url']}")
     return out
 
 
@@ -148,10 +156,14 @@ def dispatch(name: str, arguments: dict | str | None = None) -> dict:
     if name not in _FUNCS:
         return {"error": f"알 수 없는 도구 '{name}'. 사용 가능: {', '.join(_FUNCS)}"}
     try:
-        args = json.loads(arguments) if isinstance(arguments, str) and arguments.strip() else (arguments or {})
+        args = json.loads(arguments) if isinstance(arguments, str) and arguments.strip() else arguments
+        if args is None or args == "":
+            args = {}
+        if not isinstance(args, dict):
+            raise ValueError("도구 인자는 JSON 객체로 입력해 주세요.")
         args = {k: v for k, v in args.items() if v is not None}
         return _FUNCS[name](**args)
     except NotImplementedError as e:
         return {"error": str(e), "not_implemented": True}
-    except (scenarios.ScenarioError, ValueError, TypeError, KeyError) as e:
+    except (ValueError, TypeError, KeyError, OverflowError) as e:
         return {"error": f"{type(e).__name__}: {e}"}

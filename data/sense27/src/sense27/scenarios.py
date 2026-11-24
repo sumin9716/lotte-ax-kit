@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import copy
+import math
 from pathlib import Path
 
 import yaml
+
+from . import series
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENARIO_PATH = ROOT / "data" / "scenarios" / "japan_rac_2027.yaml"
@@ -33,7 +36,11 @@ def effective_params(scenario_id: str, changes: list[dict] | None = None, doc: d
         raise ScenarioError(f"없는 시나리오 '{scenario_id}'. 사용 가능: {', '.join(s['id'] for s in doc['scenarios'])}")
     params = {name: copy.deepcopy(spec["default"]) for name, spec in doc["parameters"].items()}
     params.update(found[0].get("params") or {})
+    if changes is not None and not isinstance(changes, list):
+        raise ScenarioError("가정 변경은 목록으로 입력해 주세요.")
     for ch in changes or []:
+        if not isinstance(ch, dict):
+            raise ScenarioError("각 가정 변경에는 param, op, value가 필요합니다.")
         name, op, val = ch.get("param"), ch.get("op", "set"), ch.get("value")
         if name not in doc["parameters"]:
             raise ScenarioError(f"없는 가정 '{name}'. 사용 가능: {', '.join(doc['parameters'])}")
@@ -42,6 +49,8 @@ def effective_params(scenario_id: str, changes: list[dict] | None = None, doc: d
         if op == "mult":
             if isinstance(params[name], str):
                 raise ScenarioError(f"'{name}'은 달(YYYY-MM)이라 배수를 적용할 수 없습니다")
+            if isinstance(val, bool):
+                raise ScenarioError("가정의 배수는 숫자로 입력해 주세요.")
             val = params[name] * float(val)
         elif op != "set":
             raise ScenarioError("op는 set(값 지정) 또는 mult(배수) 중 하나")
@@ -52,12 +61,17 @@ def effective_params(scenario_id: str, changes: list[dict] | None = None, doc: d
 def _check_range(name: str, val, spec: dict):
     lo, hi = spec["range"]
     if isinstance(lo, str):
-        val = str(val)
-        if len(val) != 7 or val[4] != "-":
-            raise ScenarioError(f"'{name}'은 YYYY-MM 형식이어야 합니다")
+        try:
+            series.parse_ym(val)
+        except ValueError as exc:
+            raise ScenarioError(f"'{name}'은 YYYY-MM 형식이어야 합니다") from exc
     else:
+        if isinstance(val, bool):
+            raise ScenarioError(f"'{name}' 값은 숫자로 입력해 주세요.")
         val = float(val)
-        if isinstance(spec["default"], int) and val == int(val):
+        if not math.isfinite(val):
+            raise ScenarioError(f"'{name}' 값은 유한한 숫자여야 합니다.")
+        if isinstance(spec["default"], int) and val.is_integer():
             val = int(val)
     if not lo <= val <= hi:
         raise ScenarioError(f"'{name}' 값 {val}이(가) 허용 범위 {lo}~{hi} 밖입니다")
@@ -68,6 +82,8 @@ def check_user_input(name: str, val, doc: dict | None = None):
     """사용자 입력(lead_months, kg_per_unit) 범위 확인. None은 그대로 돌려준다."""
     if val is None:
         return None
+    if isinstance(val, bool) or (name == "lead_months" and type(val) is not int):
+        raise ScenarioError(f"'{name}' 입력 형식을 확인해 주세요.")
     spec = (doc or load())["user_inputs"][name]
     lo, hi = spec["range"]
     if not lo <= float(val) <= hi:

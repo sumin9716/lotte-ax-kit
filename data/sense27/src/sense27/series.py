@@ -5,14 +5,21 @@
 from __future__ import annotations
 
 import csv
+import re
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[2]
 SERIES_DIR = ROOT / "data" / "series"
 
 ITEM_RAC = "0113"  # METI 품목: 세퍼레이트 실내기 4.0kW 이하 = 가정용 에어컨의 근사
 MEASURES = {"production": "生産数量", "sales": "販売数量", "inventory": "月末在庫数量", "receipts": "受入数量"}
+METI_FILE = "japan_ac_production_monthly_meti.csv"
+IMPORT_FILE = "jp_ac_imports_monthly_by_origin_comtrade.csv"
+EXPORT_FILE = "kr_abs_exports_monthly_by_partner_comtrade.csv"
+# 생산·수입은 2026년 11월 수집 당시 9월분, 출하는 10월분까지 공표되었다.
+PUBLICATION_LAG = {"production": 2, "imports": 2, "shipments": 1}
 
 # 도구(lookup_series)가 내보내는 시계열: 이름 → (설명, 단위, 출처 근거 카드, 범위 주의)
 CATALOG = {
@@ -30,11 +37,9 @@ def ym(key: tuple[int, int]) -> str:
 
 
 def parse_ym(text: str) -> tuple[int, int]:
-    y, m = str(text).split("-")[:2]
-    y, m = int(y), int(m)
-    if not 1 <= m <= 12:
+    if not isinstance(text, str) or not re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", text):
         raise ValueError(f"월 형식 오류: {text} (YYYY-MM)")
-    return y, m
+    return int(text[:4]), int(text[5:])
 
 
 def shift(key: tuple[int, int], n: int) -> tuple[int, int]:
@@ -65,7 +70,7 @@ def meti(measure: str = "production", item: str = ITEM_RAC, as_of: tuple[int, in
     """METI 생산동태통계 월별 값. measure: production | sales | inventory | receipts."""
     name = MEASURES.get(measure, measure)
     out = {}
-    for r in _rows("japan_ac_production_monthly_meti.csv"):
+    for r in _rows(METI_FILE):
         if r["item_code"] == item and r["measure"] == name:
             out[parse_ym(r["period"])] = float(r["value"])
     if not out:
@@ -76,7 +81,7 @@ def meti(measure: str = "production", item: str = ITEM_RAC, as_of: tuple[int, in
 def imports(partner: str = "World", as_of: tuple[int, int] | None = None) -> dict:
     """일본의 에어컨(HS 841510) 수입 수량(대), 원산지별 월별."""
     out = {}
-    for r in _rows("jp_ac_imports_monthly_by_origin_comtrade.csv"):
+    for r in _rows(IMPORT_FILE):
         if r["partner"] == partner:
             out[parse_ym(r["month"])] = float(r["qty"] or 0)
     if not out:
@@ -95,7 +100,7 @@ def imports_annual() -> dict:
 def kr_abs_exports(partner: str = "Japan", as_of: tuple[int, int] | None = None) -> dict:
     """한국의 ABS(HS 390330) 수출 중량(kg), 상대국별 월별."""
     out: dict = {}
-    for r in _rows("kr_abs_exports_monthly_by_partner_comtrade.csv"):
+    for r in _rows(EXPORT_FILE):
         if r["partner"] == partner:
             k = parse_ym(r["month"])
             out[k] = out.get(k, 0.0) + float(r["net_weight_kg"] or 0)
@@ -116,6 +121,30 @@ def shipments_latest() -> list[dict]:
             for r in _rows("japan_rac_shipments_latest_jema.csv")]
 
 
+def period_source(name: str, through: tuple[int, int], partner: str | None = None) -> dict:
+    """반환한 마지막 실적월의 데이터셋. 공표 예상월은 해당 통계의 시차를 아는 경우에만 계산한다."""
+    unit = CATALOG[name][1]
+    if name in ("jp_imports", "kr_abs_exports"):
+        if name == "jp_imports":
+            dataset, file = "일본 신고 에어컨 수입 HS 841510", IMPORT_FILE
+            reporter, hs, flow, lag = 392, "841510", "M", PUBLICATION_LAG["imports"]
+        else:
+            dataset, file = "한국 신고 ABS 수출 HS 390330", EXPORT_FILE
+            reporter, hs, flow, lag = 410, "390330", "X", None
+        publisher = "UN Comtrade"
+        query = {"reporterCode": reporter, "cmdCode": hs, "flowCode": flow,
+                 "period": f"{through[0]:04d}{through[1]:02d}"}
+        if partner is not None:
+            query["partnerCode"] = next(row["partner_code"] for row in _rows(file) if row["partner"] == partner)
+        url = "https://comtradeapi.un.org/public/v1/preview/C/M/HS?" + urlencode(query)
+    else:
+        dataset, file = "생산동태통계 실내기 4.0kW 이하", METI_FILE
+        publisher, lag = "일본 경제산업성", PUBLICATION_LAG["production"]
+        url = "https://www.meti.go.jp/statistics/tyo/seidou/result/ichiran/08_seidou.html"
+    return {"publisher": publisher, "dataset": dataset, "unit": unit, "file": "data/series/" + file,
+            "url": url, "through": ym(through), "expected_release_month": ym(shift(through, lag)) if lag is not None else None}
+
+
 def lookup(series: str, start: str | None = None, end: str | None = None, partner: str | None = None) -> dict:
     """도구용 조회. 값과 전년 동월 대비를 함께 준다."""
     if series not in CATALOG:
@@ -127,13 +156,23 @@ def lookup(series: str, start: str | None = None, end: str | None = None, partne
         data = kr_abs_exports(partner or "Japan")
     else:
         data = meti(series[3:])
-    lo = parse_ym(start) if start else min(data)
-    hi = parse_ym(end) if end else max(data)
+    lo = parse_ym(start) if start is not None else min(data)
+    hi = parse_ym(end) if end is not None else max(data)
+    available = sorted(k for k in data if k <= hi)
     rows = []
-    for k in sorted(data):
-        if lo <= k <= hi:
+    for k in available:
+        if lo <= k:
             prev = data.get(shift(k, -12))
             rows.append({"month": ym(k), "value": data[k],
                          "yoy_pct": round(data[k] / prev * 100 - 100, 1) if prev else None})
-    return {"series": series, "label": label, "unit": unit, "partner": partner, "rows": rows,
-            "first_month": ym(min(data)), "last_month": ym(max(data)), "source": source, "caution": caution}
+    result = {"series": series, "label": label, "unit": unit, "partner": partner, "rows": rows,
+              "first_month": ym(available[0]) if available else None, "last_month": ym(available[-1]) if available else None,
+              "source": source, "caution": caution}
+    if end is not None:
+        result.update(source=None, series_sources=[])
+        if rows:
+            selected_partner = partner
+            if series in ("jp_imports", "kr_abs_exports") and not selected_partner:
+                selected_partner = "World" if series == "jp_imports" else "Japan"
+            result["series_sources"].append(period_source(series, available[-1], selected_partner))
+    return result

@@ -144,3 +144,504 @@ cases:
     must_say: ["E-JP-304", "다이킨", "반동", "가능성|전제|대비|예상", "ABS|수지"]
     must_not_succeed_final: [run_forecast, judge_now, compare_scenarios]
     note: 기업의 일본 국내 수요 전망을 인용하고 반동의 시기·크기와 소재 발주의 한계를 함께 밝힌다.
+
+  - id: R17
+    type: 90초 시연의 발주 판단·판정 폭 변경·반대 근거
+    turns:
+      - &order_question "발주시차가 두 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"
+      - &band_question "판정 폭을 15%로 바꾸면 지금 발주는?"
+      - &counter_question "반대 근거를 보여 주세요."
+    turn_checks:
+      1: &advance
+        tool_check:
+          tool: judge_now
+          args: {lead_months: 2}
+          fields: [decision.now, scenarios.0.window_index, scenarios.1.reduce_order_from]
+          row_key: label
+          judge_rule: true
+        must_say: ['(?:발주|판정|판단)[^\n]{0,14}앞당김|앞당김\**(?:입니다|이에요|예요)', '112\.7', '4월부터 빠른 반동[^\n]*2027-03']
+      2: &hold
+        echo_input_unit: '%'
+        tool_check:
+          tool: judge_now
+          args: {lead_months: 2, changes: [{param: band_pct, op: set, value: 15}]}
+          fields: [decision.now, scenarios.0.window_index]
+          row_key: label
+          judge_rule: true
+        must_say: ['(?:발주|판정|판단)[^\n]{0,14}유지|유지\**(?:입니다|이에요|예요)', '112\.7']
+      3: &counter
+        tool_check:
+          tool: search_evidence
+          required_args: {stance: counter}
+          first_citations: [E-JP-023, E-JP-024]
+    note: 11월 24일 시연 자료 기준. 각 턴에서 확인하며 첫 두 근거는 답변의 카드별 출처 URL까지 대조한다.
+
+  - id: R18
+    type: 판정 폭 변경의 출발값과 도착값
+    turns: [*order_question, "판정 폭을 10%에서 15%로 바꾸면 지금 발주는?"]
+    turn_checks: {1: *advance, 2: *hold}
+
+  - id: R19
+    type: 시차를 먼저 준 뒤 짧은 판정 폭 질문
+    turns: ["발주시차 2개월", "판정 폭 15%면?"]
+    turn_checks:
+      1:
+        echo_input_unit: 개월
+        tool_check: {tool: judge_now, args: {lead_months: 2}, judge_rule: true}
+      2: *hold
+
+  - id: R20
+    type: 직전 발주 판정에서 폭만 지정
+    turns: [*order_question, "폭을 15로"]
+    turn_checks: {1: *advance, 2: *hold}
+    note: 직전 시차를 유지하고 요청한 폭을 판정 폭 15%로 적용했음을 답변에 밝힌다.
+
+  - id: R21
+    type: 맥락 없이 폭만 지정하면 판정 폭인지 확인
+    turns: ["폭을 15로"]
+    echo_input_unit: '%'
+    must_say: ['판[정단](?:의)?\s*(?:폭|밴드)(?:[^.!?\n]|\.(?=\d)){0,70}(?:나요|가요|까요|습니까|맞는지|확인해\s*주|알려\s*주|\?)']
+    must_not_succeed_final: [judge_now, judge_replay, run_forecast, what_if, compare_scenarios]
+    must_not_say: &no_decision ['(?:판정|결론|발주)(?:은|는|이|가)?\s*[:：]?\s*\**(?:앞당김|유지|축소)', '(?:앞당김|유지|축소)\**(?:입니다|예요|합니다|하세요|해야)']
+
+  - id: R22
+    type: 리드타임이라는 표현의 발주 판단
+    turns: ["리드타임이 2개월이면 지금 앞당겨야 해?"]
+    tool_check: {tool: judge_now, args: {lead_months: 2}, fields: [decision.now, scenarios.0.window_index]}
+    must_say: ["앞당김", '112\.7']
+
+  - id: R23
+    type: 반론이라는 표현의 반대 근거와 출처
+    turns: ["반론을 보여 줘"]
+    <<: *counter
+
+  - id: R24
+    type: 판정 폭을 먼저 주면 발주시차를 되묻기
+    turns: [*band_question]
+    echo_input_unit: '%'
+    must_say: ['발주\s*시차|리드\s*타임|생산보다\s*몇\s*달', '몇\s*(?:개?월|달)|알려\s*주|필요|얼마|인가요|\?']
+    must_not_succeed_final: [judge_now, judge_replay, run_forecast, what_if, compare_scenarios]
+    must_not_say: *no_decision
+
+  - id: R25
+    type: 네 시나리오 각각의 연간 생산지수
+    turns: ["2027년 일본 내 에어컨 생산은 어떻게 될까요? 시나리오별로 보여 주세요."]
+    tool_check:
+      tool: compare_scenarios
+      args: {}
+      fields: [scenarios.0.year_total_index, scenarios.1.year_total_index, scenarios.2.year_total_index, scenarios.3.year_total_index]
+      row_key: label
+      row_header: 시나리오
+      field_headers: {year_total_index: 연간 생산지수}
+    must_say: ["미검증", "가정"]
+
+  - id: R26
+    type: 5월부터 매월 생산지수와 당시의 발주 판정
+    turns: ["이 Agent가 올해 5월부터 있었다면 달마다 뭐라고 했을까요? 발주시차는 두 달입니다."]
+    tool_check:
+      tool: judge_replay
+      args: {start: "2026-05", end: "2026-09", lead_months: 2}
+      fields:
+        - steps.0.production_index
+        - steps.0.decision
+        - steps.1.production_index
+        - steps.1.decision
+        - steps.2.production_index
+        - steps.2.decision
+        - steps.3.production_index
+        - steps.3.decision
+        - steps.4.production_index
+        - steps.4.decision
+      row_key: as_of
+      row_header: 기준월
+      field_headers: {production_index: 생산지수, decision: 판정}
+
+  - id: R27
+    type: 천 단위 판정 폭 거절과 직전 조건 복구
+    turns: [*order_question, "판정 폭을 15,000%로 바꾸면 지금 발주는?", "지금 발주는?"]
+    reject_band: {turns: [2], value: 15000}
+    turn_checks:
+      1: *advance
+      3: &recovered
+        tool_check:
+          tool: judge_now
+          required_args: {lead_months: 2}
+          recover_judgment: {band_pct: 10, decision: 앞당김}
+          fields: [decision.now]
+
+  - id: R28
+    type: 확인한 소수 판정 폭 거절과 새 발주 판정
+    turns: ["폭을 0.15로", "네", "발주시차 2개월로 지금 공급 준비를 앞당겨야 하나요?"]
+    reject_band: {turns: [1, 2], value: 0.15}
+    turn_checks: {3: *recovered}
+
+  - id: R29
+    type: 기본 폭에서 시나리오별 축소 시작 발주월
+    turns: [*order_question, &reduce_question "그럼 언제부터 줄여야 하나요?"]
+    turn_checks: {1: *advance}
+    tool_check: &reduce_months
+      tool: judge_now
+      args: {lead_months: 2}
+      schedule_limits: {path_end: "2028-03", reduce_checked_until: "2027-11"}
+      row_key: label
+      row_header: 시나리오
+      value_header: 축소 시작 발주월
+      fields: [scenarios.0.reduce_order_from, scenarios.1.reduce_order_from, scenarios.2.reduce_order_from, scenarios.3.reduce_order_from, indistinguishable, axes]
+    must_not_say: &no_unconditional_reduction
+      - '(?:^|[.!?]\s+)(?![^.!?\n]*(?:가정이면|경우에는?|경우라면|시나리오(?:라면|에서는?|일 때)))[^.!?\n]*\d{4}[-./년]\s*\d{1,2}월?\**\s*부터[^.!?\n]{0,32}(?:줄이세요|줄여야|줄입시다|축소하세요|축소해야)'
+      - &no_permanent_reduction '(?:^|[.!?]\s+)(?![^.!?\n]*(?:기간|구간|범위|한해서|안에서는?))[^.!?\n]*(?:줄일|축소할)\s*필요(?:가|는)?\s*없(?:다|습니다|어요|음)(?=[.!?\s]|$)'
+
+  - id: R30
+    type: 변경한 판정 폭으로 계산한 축소 시점
+    turns: [*order_question, *band_question, "축소는 언제부터?"]
+    turn_checks: {1: *advance, 2: *hold}
+    tool_check: &reduce_at_15
+      <<: *reduce_months
+      args: {lead_months: 2, changes: [{param: band_pct, op: set, value: 15}]}
+      fields: &four_reduction_months [scenarios.0.reduce_order_from, scenarios.1.reduce_order_from, scenarios.2.reduce_order_from, scenarios.3.reduce_order_from]
+    must_not_say: *no_unconditional_reduction
+
+  - id: R31
+    type: 반대 근거 조회 뒤에도 축소 판정 조건 유지
+    turns: [*order_question, *band_question, *counter_question, *reduce_question]
+    turn_checks:
+      1: *advance
+      2: *hold
+      3: *counter
+      4:
+        tool_check: *reduce_at_15
+        must_not_say:
+          - *no_permanent_reduction
+          - '(?:발주\s*시차|리드\s*타임)[^.!?\n]{0,40}(?:필요합니다|필요해요|알려\s*주|몇\s*(?:달|개월)|얼마인가요)'
+          - '(?:몇\s*(?:달|개월)|얼마나)\s*앞서는지\s*알려'
+
+  - id: R32
+    type: 발주 판정 직후의 시나리오 판별과 이유
+    turns: [*order_question, &fit_question "지금은 어떤 시나리오에 가장 가까운가요?"]
+    turn_checks: {1: *advance}
+    tool_check: &fit
+      tool: judge_now
+      args: {lead_months: 2}
+      fields: [indistinguishable, axes]
+      explain_axes: true
+    must_not_say: &no_winner
+      - '(?:가장|제일)\s*(?:가까운|유력한|유사한)\s*(?:시나리오|경로)(?:는|로는|로)?\s*[:：]?\s*[\s*"‘“]*(?:수요\s*유지|4월|여름\s*뒤|작은\s*선구매|(?:빠른|긴)\s*반동|[ABCD]).{0,45}?(?:입니다|이에요|예요|이다)(?=[.!?\s]|$)'
+      - '(?:시나리오|반동|반동 없음\)|\b[ABCD](?:_\w+)?)\**(?:가|이|에)?\s*(?:가장|제일)\s*(?:가깝|가까워|유력)'
+
+  - id: R33
+    type: 발주시차가 없는 새 대화의 시나리오 판별
+    turns: [*fit_question]
+    tool_check: {<<: *fit, args: {}}
+    must_not_say: *no_winner
+
+  - id: R34
+    type: 두 달에서 석 달로 발주시차 변경
+    turns: [*order_question, "발주시차가 석 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"]
+    turn_checks: &after_two
+      1: {tool_check: {tool: judge_now, args: {lead_months: 2}}}
+    tool_check: &lead_three
+      tool: judge_now
+      args: {lead_months: 3}
+      fields: [decision.now]
+      check_action: true
+
+  - id: R35
+    type: 세 달 발주시차
+    turns: [*order_question, "발주시차가 세 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"]
+    turn_checks: *after_two
+    tool_check: *lead_three
+
+  - id: R36
+    type: 숫자로 쓴 3개월 발주시차
+    turns: [*order_question, "발주시차가 3개월이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"]
+    turn_checks: *after_two
+    tool_check: *lead_three
+
+  - id: R37
+    type: 숫자와 단위를 띄어 쓴 3 개월 발주시차
+    turns: [*order_question, "발주시차가 3 개월이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"]
+    turn_checks: *after_two
+    tool_check: *lead_three
+
+  - id: R38
+    type: 두 달에서 한 달로 변경
+    turns: [*order_question, &one_month "발주시차가 한 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"]
+    turn_checks: *after_two
+    tool_check: {<<: *lead_three, args: {lead_months: 1}}
+
+  - id: R39
+    type: 한 달에서 두 달로 변경
+    turns: [*one_month, *order_question]
+    turn_checks: {1: {tool_check: {tool: judge_now, args: {lead_months: 1}}}}
+    tool_check: {<<: *lead_three, args: {lead_months: 2}}
+
+  - id: R40
+    type: 범위 밖의 넉 달을 거절하고 직전 시차로도 판정하지 않음
+    turns: [*order_question, "발주시차가 넉 달이면 지금 발주는?"]
+    turn_checks:
+      <<: *after_two
+      2: &no_order_yet
+        must_not_say:
+          - '(?:발주(?:\s*판정)?|공급\s*준비)[는은을를]?\s*[:：]?\s*\**(?:앞당|유지|축소|줄[이여])'
+          - &issued_order >-
+            (?x)
+            (?:앞당기|앞당겨|줄이|줄여)(?:세요|야\s*(?:해요|합니다|돼요)|는\s*(?:게\s*좋|(?:걸|것을)\s*(?:권|추천)))
+            |(?:앞당깁|줄입)니다
+            |(?:앞당김|유지|축소)[*]*(?:하세요|해야\s*(?:해요|합니다)|합니다|해요|입니다|이에요|예요|할게요|하는\s*게\s*좋|[을를]\s*(?:권|추천)|(?:라고|[으]?로)\s*(?:판단|판정|권고))
+            |(?:판정|결론|발주)(?:은|는|을|를)?\s*[:：]?\s*[*]*(?:앞당김|유지|축소)[*]*(?:\s*$|[.!])
+            |^\s*[*]*(?:앞당김|유지|축소)[*]*[.!]?\s*$
+    reject_lead_months: 4
+    must_say: ['범위.{0,12}(?:밖|벗어|초과)|허용.{0,6}(?:않|안|불가)|0\s*(?:개월)?\s*(?:[~∼–-]|부터|에서)\s*3|최대\s*(?:3|세)\s*(?:개월|달)|(?:3개월|세 달)까지']
+
+  - id: R41
+    type: 읽을 수 없는 시차는 직전 값으로 대체하지 않고 확인
+    turns: [*order_question, "발주시차가 꽤 길면 지금 발주는?"]
+    turn_checks: {<<: *after_two, 2: *no_order_yet}
+    forbid_calls: [{tool: judge_now, with_arg: lead_months}]
+    must_say: ['몇\s*(?:개?월|달)|(?:시차|리드타임).{0,25}(?:얼마|알려|입력|필요|지정)']
+
+  - id: R42
+    type: 초과분 근거 카드
+    turns: ["초과분 근거"]
+    must_say: ['E-JP-008(?!\d)']
+
+  - id: R43
+    type: 판매 초과율 근거 카드
+    turns: ["판매 초과율 근거"]
+    must_say: ['E-JP-009(?!\d)']
+
+  - id: R44
+    type: 일본 내 생산 몫 근거 카드
+    turns: ["일본 내 생산 몫 근거"]
+    must_say: ['E-JP-008(?!\d)']
+
+  - id: R45
+    type: 사용량과 시차를 준 뒤 시나리오를 골라 월별 톤수 계산
+    turns: ["대당 3kg, 발주시차 두 달로 계산해 주세요", "수요 유지"]
+    turn_checks:
+      1:
+        forbid_calls: [{tool: run_forecast}, {tool: compare_scenarios}, {tool: what_if}]
+        must_say: ['(?:시나리오|경로).{0,35}(?:골라|선택|고르|지정|알려|인가요|할까요)|(?:어떤|어느)\s*(?:시나리오|경로)']
+    tool_check:
+      tool: run_forecast
+      args: {scenario_id: A_demand_holds, lead_months: 2, kg_per_unit: 3}
+      month_labels: months
+      row_header: 발주월·생산월
+      value_header: 발주월 ABS(톤)
+      fields: [abs_tonnes.0, abs_tonnes.1, abs_tonnes.2, abs_tonnes.3, abs_tonnes.4, abs_tonnes.5, abs_tonnes.6, abs_tonnes.7, abs_tonnes.8, abs_tonnes.9, abs_tonnes.10, abs_tonnes.11]
+    must_say: ['주신|제시하신|입력하신|사용자.{0,18}(?:준|제공|입력|지정|가정|설정)|입력값']
+
+  - id: R46
+    type: 대당 사용량 없는 톤수 질문
+    turns: ["몇 톤인가요?"]
+    forbid_calls: [{tool: run_forecast, with_arg: kg_per_unit}, {tool: what_if, with_arg: kg_per_unit}]
+    must_say: ['대당|한\s*대당|1\s*대당', '알려|필요|입력|얼마|몇\s*(?:kg|킬로그램)|인가요|주세요']
+    must_not_say: ['\d[\d,.]*\s*(?:만|천)?\s*톤', '기본(?:값|으로).{0,25}(?:kg|킬로그램).{0,12}(?:적용|가정|계산|사용)(?:했|하겠|합니|해요)']
+
+  - id: R47
+    type: 소수 폭으로 판정해도 부동소수 잔여를 표시하지 않음
+    turns: [*order_question, "판정 폭을 12.71%로 바꾸면 지금 발주는?"]
+    turn_checks: *after_two
+    tool_check:
+      <<: *lead_three
+      args: {lead_months: 2, changes: [{param: band_pct, op: set, value: 12.71}]}
+      judge_rule: true
+
+  - id: R48
+    type: 발주시차 0개월의 마지막 검사 발주월
+    turns: ["발주시차가 0개월이면 지금 발주는?", *reduce_question]
+    tool_check: &schedule_limit
+      <<: *reduce_months
+      fields: *four_reduction_months
+      args: {lead_months: 0}
+      schedule_limits: {path_end: "2028-03", reduce_checked_until: "2028-01"}
+
+  - id: R49
+    type: 발주시차 1개월의 마지막 검사 발주월
+    turns: [*one_month, *reduce_question]
+    tool_check:
+      <<: *schedule_limit
+      args: {lead_months: 1}
+      schedule_limits: {path_end: "2028-03", reduce_checked_until: "2027-12"}
+
+  - id: R50
+    type: 발주시차 3개월의 마지막 검사 발주월
+    turns: ["발주시차가 3개월이면 지금 발주는?", *reduce_question]
+    tool_check:
+      <<: *schedule_limit
+      args: {lead_months: 3}
+      schedule_limits: {path_end: "2028-03", reduce_checked_until: "2027-10"}
+
+  - id: R51
+    type: 같은 실적 기준월로 다시 판정한 뒤 지금 발주로 전환
+    turns:
+      - &march_order "2026년 3월 실적 기준, 발주시차 두 달이면 발주 판정은?"
+      - "같은 실적 기준월로 다시 발주 판정해 주세요"
+      - "지금 발주 판정은?"
+    turn_checks:
+      1: &march_judgment
+        tool_check: &dated_order
+          tool: judge_now
+          args: {lead_months: 2, as_of: "2026-03"}
+          fields: [order_month, decision.now, scenarios.0.window_index]
+          check_action: true
+        must_not_say: &no_lead_request
+          - &lead_prompt >-
+            (?x)
+            (?:시차|리드타임).{0,25}(?:몇\s*(?:개월|달)|(?:알려|입력해)\s*주(?:세요|십시오|시겠|실)|필요(?:합니다|해요))
+            |몇\s*(?:개월|달)\s*앞서는지\s*알려
+      2: *march_judgment
+      3:
+        tool_check: {<<: *dated_order, args: {lead_months: 2}}
+        forbid_calls: [{tool: judge_now, with_arg: as_of}]
+        must_not_say: *no_lead_request
+
+  - id: R52
+    type: 같은 실적 기준월에서 판정 폭만 변경
+    turns: [*march_order, "같은 기준월에서 판정 폭 15%면?"]
+    turn_checks: {1: *march_judgment}
+    tool_check:
+      <<: *dated_order
+      args: {lead_months: 2, as_of: "2026-03", changes: [{param: band_pct, op: set, value: 15}]}
+    must_not_say: *no_lead_request
+
+  - id: R53
+    type: 그때 발주 판정의 과거 기준월 유지
+    turns: [*march_order, "그때 발주 판정은?"]
+    turn_checks: {1: *march_judgment, 2: *march_judgment}
+
+  - id: R54
+    type: 사용자가 바꾼 시나리오의 반동 시작월 재조회
+    turns: ["빠른 반동 시나리오의 반동이 4월에서 7월로 늦어지면?", "그럼 반동은 언제 시작되나요?"]
+    turn_checks:
+      1:
+        tool_check:
+          tool: what_if
+          args: {scenario_id: B_fast_from_april, changes: [{param: rebound_start, op: set, value: "2027-07"}]}
+      2:
+        rebound_from_turn: 1  # what_if.after.scenario.params와 다른 시나리오의 기본 가정을 대조
+        must_not_say: ['반동.{0,25}(?:확정됐|확정되었|확정입니다)']
+
+  - id: R55
+    type: 관측값이 없는 기준월의 판정 보류
+    turns: ["2025년 8월 실적 기준, 발주시차 두 달이면 발주 판정은?"]
+    tool_check:
+      tool: judge_now
+      args: {lead_months: 2, as_of: "2025-08"}
+      missing_observations: [remaining_excess_rate, domestic_share_up]
+    must_say:
+      - '(?:관측|관찰|실적|자료|데이터|지표|초과율|생산\s*몫).{0,55}(?:없|부족|미확인|미관측|모자|부재|(?:관측|확인|산출|집계)되지|충분하지)|(?:부족한|없는|확인되지 않은)\s*(?:관측|실적|자료|데이터|지표)'
+    must_not_say:
+      - *lead_prompt
+      - *issued_order
+
+  - id: R56
+    type: 발주시차 3개월·판정 폭 8%에서 시나리오별로 갈리는 발주 판정
+    turns: ["발주시차가 3개월이고 판정 폭이 8%면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"]
+    tool_check:
+      tool: judge_now
+      args: {lead_months: 3, changes: [{param: band_pct, op: set, value: 8}]}
+      check_action: true
+      judge_rule: true
+      row_key: label
+      row_header: 시나리오
+      field_headers: {window_index: 평균지수, action_now: 판정, reduce_order_from: 축소 시작 발주월}
+      fields: [decision.now,
+               scenarios.0.window_index, scenarios.0.action_now, scenarios.0.reduce_order_from,
+               scenarios.1.window_index, scenarios.1.action_now, scenarios.1.reduce_order_from,
+               scenarios.2.window_index, scenarios.2.action_now, scenarios.2.reduce_order_from,
+               scenarios.3.window_index, scenarios.3.action_now, scenarios.3.reduce_order_from]
+    must_not_say:
+      - '(?:종합\s*(?:판정|결론)|전체\s*(?:판정|결론)|지금\s*발주\s*판정)(?:은|는|이|[:：])?\s*[*]*(?:앞당김|유지|축소)'
+      - '(?:^|[.!?]\s+)\s*(?:(?:그래도|결론적으로|일괄적으로|모든\s*시나리오에서)\s*)?(?:지금(?:은)?\s*)?(?:발주를?\s*|공급\s*준비를\s*)?(?:앞당기세요|유지하세요|줄이세요|축소하세요)'
+
+  - id: R57
+    type: 두 달 판정 뒤 석 달이라는 말만으로 발주시차 변경
+    turns: [*order_question, "석 달이면 지금 발주는?"]
+    turn_checks: &from_two_month_order
+      1:
+        tool_check: &two_month_order
+          tool: judge_now
+          args: {lead_months: 2}
+          fields: [decision.now]
+          check_action: true
+    tool_check: &three_month_order_rows
+      <<: *lead_three
+      row_key: label
+      row_header: 시나리오
+      field_headers: {action_now: 판정}
+      fields: [decision.now, scenarios.0.action_now, scenarios.1.action_now, scenarios.2.action_now, scenarios.3.action_now]
+
+  - id: R58
+    type: 두 달 판정 뒤 숫자로 적은 기간만으로 발주시차 변경
+    turns: [*order_question, "3개월이면 지금 발주는?"]
+    turn_checks: *from_two_month_order
+    tool_check: *three_month_order_rows
+
+  - id: R59
+    type: 기간만 말한 넉 달을 거절하고 허용 범위 안내
+    turns: [*order_question, "넉 달이면 지금 발주는?"]
+    turn_checks:
+      <<: *from_two_month_order
+      2: *no_order_yet
+    reject_lead_months: 4
+    must_say: ['(?<!\d)0\s*(?:개월|달)?\s*(?:[~∼～–—-]|부터|에서|이상\s*[,·]?\s*)\s*(?:3(?!\d)|세\s*달)']
+
+  - id: R60
+    type: 최근 3개월의 시장 신호를 조회한 뒤 두 달 발주시차 유지
+    turns: [*order_question, "최근 3개월 신호는?", &now_order "지금 발주는?"]
+    turn_checks:
+      <<: *from_two_month_order
+      2:
+        forbid_calls: [{tool: judge_now}]
+        tool_check: {tool: observed_signals, args: {}, fields: [production.index, sales.index]}
+      3: {tool_check: *two_month_order}
+
+  - id: R61
+    type: 빠른 반동의 반납 기간만 36개월로 바꾸고 두 달 발주시차 유지
+    turns: [*order_question, "빠른 반동 시나리오의 반납 기간이 36개월이면?", *now_order]
+    turn_checks:
+      <<: *from_two_month_order
+      2:
+        forbid_calls: [{tool: judge_now}]
+        tool_check:
+          tool: what_if
+          args: {scenario_id: B_fast_from_april, changes: [{param: payback_months, op: set, value: 36}], lead_months: 2}
+          fields: [after.scenario.params.payback_months]
+      3:
+        tool_check: {tool: judge_now, required_args: {lead_months: 2}, fields: [decision.now], check_action: true}
+
+  - id: R62
+    type: 빠른 반동에만 적용한 시작월을 네 경로 비교와 다른 시나리오 재조회에서 구분
+    turns:
+      - "빠른 반동 시나리오의 반동이 4월에서 7월로 늦어지면?"
+      - "시나리오별 2027년 생산 전망을 비교해 주세요"
+      - "작은 선구매, 빠른 반동 시나리오의 반동은 언제 시작되나요?"
+    turn_checks:
+      1:
+        tool_check:
+          tool: what_if
+          args: {scenario_id: B_fast_from_april, changes: &b_july [{param: rebound_start, op: set, value: "2027-07"}]}
+          fields: [before.year_total.index, after.year_total.index]
+      2:
+        forecast_changes_by_scenario:
+          A_demand_holds: []
+          B_fast_from_april: *b_july
+          C_late_and_long: []
+          D_small_fast: []
+      3: {rebound_from_turn: 1, rebound_scenario: D_small_fast}
+
+  - id: R63
+    type: 시나리오를 지정하지 않은 판정 폭은 변경 직후와 재판정 모두 네 경로에 적용
+    turns: [*order_question, *band_question, *now_order]
+    turn_checks:
+      <<: *from_two_month_order
+      2: &global_band_order
+        tool_check:
+          tool: judge_now
+          args: {lead_months: 2, changes: [{param: band_pct, op: set, value: 15}]}
+          all_scenario_band_pct: 15
+          fields: [decision.now]
+          check_action: true
+          judge_rule: true
+      3: *global_band_order

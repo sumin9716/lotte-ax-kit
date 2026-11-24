@@ -5,6 +5,7 @@ import json
 import pytest
 
 from sense27.agent_app import Conversation
+from sense27.judgment_reason import reason_lines
 from sense27.report_data import build_report
 from sense27.report_pdf import build_report_pdf
 
@@ -34,6 +35,10 @@ def test_report_uses_this_turns_cutoff_decision_order_month_and_band(questions, 
     body = json.dumps({k: report[k] for k in ("decision", "summary", "sections", "tables")}, ensure_ascii=False)
     assert result["order_month"] in body and f"{band}%" in body
     assert "오프라인" in report["provider"] and "Claude" not in report["provider"]
+    sections = {s["title"]: s["items"] for s in report["sections"]}
+    assert sections["판단 이유"] == reason_lines(result)
+    row = result["scenarios"][0]
+    assert f"대상 생산 기간 {row['window_start']}~{row['window_end']} · 세 달 평균 생산지수" in sections["적용한 발주 조건"]
 
 
 def test_report_sources_are_grounded_in_the_selected_turn():
@@ -78,6 +83,50 @@ def test_supply_briefing_without_order_judgment_does_not_invent_one():
     assert not any(t["tool"] == "judge_now" for t in reply["trace"])
     report = build_report(question, reply)
     assert not report["decision"]
+    assert "판단 이유" not in [s["title"] for s in report["sections"]]
+
+
+def test_why_followup_report_uses_the_current_decision_and_reason():
+    chat = Conversation(provider="offline")
+    chat.ask(CURRENT)
+    chat.ask(WIDER_BAND)
+    question = "그 판단의 이유는 무엇인가요?"
+    reply = chat.ask(question)
+    result, = [c["result"] for c in reply["trace"] if c["tool"] == "judge_now"]
+    report = build_report(question, reply)
+    assert report["decision"] == result["decision"]["now"] == "유지"
+    assert f"{result['order_month']} 발주 판정은 유지" in report["summary"]
+    assert report["sections"][0] == {"title": "판단 이유", "items": reason_lines(result)}
+    question = "반대 근거를 보여 주세요."
+    report = build_report(question, chat.ask(question))
+    assert not report["decision"] and all(s["title"] != "판단 이유" for s in report["sections"])
+
+
+def test_old_order_turn_without_window_fields_skips_the_period():
+    reply = Conversation(provider="offline").ask(CURRENT)
+    reply.pop("judgment_view")
+    result, = [c["result"] for c in reply["trace"] if c["tool"] == "judge_now"]
+    for row in result["scenarios"]:
+        del row["window_start"], row["window_end"]
+    report = build_report(CURRENT, reply)
+    assert report["decision"] == result["decision"]["now"]
+    assert "대상생산기간" not in pdf_text(report)
+    assert not any(s["title"] == "생산 구간 확인" for s in report["sections"])
+
+
+def test_different_returned_windows_are_attributed_to_the_matching_scenarios():
+    reply = Conversation(provider="offline").ask(CURRENT)
+    result, = [c["result"] for c in reply["trace"] if c["tool"] == "judge_now"]
+    first, *others = result["scenarios"]
+    first.update(window_start="2027-04", window_end="2027-06")
+    report = build_report(CURRENT, reply)
+    sections = {s["title"]: s["items"] for s in report["sections"]}
+    assert sections["판단 이유"] == reason_lines(result)
+    windows = [item for item in sections["적용한 발주 조건"] if "대상 생산 기간" in item]
+    assert windows == [
+        f"{first['label']} · 대상 생산 기간 2027-04~2027-06 · 세 달 평균 생산지수",
+        "·".join(r["label"] for r in others) + " · 대상 생산 기간 2027-01~2027-03 · 세 달 평균 생산지수",
+    ]
 
 
 def test_downloadable_pdf_preserves_korean_paginated_rows_and_http_source_links():
@@ -121,7 +170,7 @@ def test_auxiliary_judgment_never_becomes_a_purchase_decision(saved_turn):
     judge, report, text = report_for("B 시나리오의 반동은 언제 시작되나요?")
     assert judge["decision"]["now"] == "앞당김" and not report["decision"] and not report["actions"]
     assert "4월부터빠른반동·2027-04" in text and "첫실적공표월·2027-06" in text
-    assert all(s not in text for s in ("시나리오별발주판단", "123.6", "공급사와납기", "후속검토항목"))
+    assert all(s not in text for s in ("시나리오별발주판단", "123.6", "공급사와납기", "후속검토항목", "판단이유"))
 
     judge, report, text = report_for("어느 시나리오에 가장 가까운가요?")
     assert judge["decision"]["now"] == "유지" and not report["decision"] and not report["actions"]
@@ -172,7 +221,9 @@ def test_deferred_report_names_missing_observations_order_month_and_window():
     assert not report["decision"] and not report["actions"]
     assert "판정보류" in text and "계산불가" in text and "계산기간에없음" not in text
     assert "남은선구매기간의시장초과율" in text and "늘어나는물량중일본내생산이맡는몫" in text
-    assert "발주월2025-10·대상생산기간2025-12~2026-02" in text
+    assert "2025-10발주판정은판정보류" in text
+    assert "2025-12~2026-02" not in text and "석달의생산구간을확인할수없습니다" in text
+    assert "판단이유" not in text
 
 
 def test_split_purchase_decision_has_followup_checks():

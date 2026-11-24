@@ -4,7 +4,8 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qsl, urlsplit
 
-from . import agent_views, series
+from . import agent_views
+from .judgment_reason import reason_lines
 
 _SECRET_FIELD = re.compile(r"(?i)(?:api[_-]?key|access[_-]?token|service[_-]?key|secret|authorization|인증키)")
 _SECRET_VALUE = re.compile(
@@ -51,10 +52,10 @@ def _paragraphs(answer):
     return lines
 
 
-def _section(report, title, items):
-    texts = list(dict.fromkeys(_plain(item) for item in items if item))
+def _section(report, title, items, *, unique=True):
+    texts = [_plain(item) for item in items if item]
     if texts:
-        report["sections"].append({"title": title, "items": texts})
+        report["sections"].append({"title": title, "items": list(dict.fromkeys(texts)) if unique else texts})
 
 
 def _table(report, title, columns, rows):
@@ -183,13 +184,27 @@ def _judgment_conditions(call):
 def _judgment(report, call):
     r = call["result"]
     action = r["decision"].get("now")
-    lead = r.get("lead_months")
+    rows = r.get("scenarios", [])
+    if action and not r.get("needs"):
+        _section(report, "판단 이유", reason_lines(r), unique=False)
     applied = _judgment_conditions(call)
-    if lead is not None and r.get("order_month"):
-        start = series.shift(series.parse_ym(r["order_month"]), lead)
-        applied.append(f"발주월 {r['order_month']} · 대상 생산 기간 {series.ym(start)}~{series.ym(series.shift(start, 2))} · 세 달 평균 생산지수")
-        applied.append(agent_views.INDEX_DISPLAY_NOTE)
+    windows = {}
+    for row in rows:
+        if "window_start" in row and "window_end" in row:
+            window = row["window_start"], row["window_end"]
+            windows.setdefault(window, []).append(row["label"])
+    missing_windows = []
+    for (start, end), labels in windows.items():
+        scope = "" if len(labels) == len(rows) else "·".join(labels) + " · "
+        if start and end:
+            applied.append(f"{scope}대상 생산 기간 {start}~{end} · 세 달 평균 생산지수")
+        else:
+            missing_windows.append(f"{scope}판정에 필요한 석 달의 생산 구간을 확인할 수 없습니다.")
     _section(report, "적용한 발주 조건", applied)
+    if missing_windows:
+        _section(report, "생산 구간 확인", missing_windows + (reason_lines(r)[1:] if r.get("needs") else []))
+    if any(row.get("window_index") is not None for row in rows):
+        _section(report, "지수 표기", ["표의 " + agent_views.INDEX_DISPLAY_NOTE])
     _table(report, "시나리오별 발주 판단", ["시나리오", "평균지수", "준비 판단", "축소 시작 발주월"],
            [[s["label"], f"{s['window_index']:.1f}" if s.get("window_index") is not None else "계산 불가",
              s.get("action_now") or "판정 보류", s.get("reduce_order_from") or
@@ -293,6 +308,10 @@ def build_report(question, reply, model=None):
         elif not runs:
             judgment_view = "reduction" if agent_views.reduction_schedule(r) in raw_answer else "detail"
     if judge and judgment_view == "order":
+        if summary == "판단 이유":
+            result = judge["result"]
+            order = f"{result['order_month']} 발주 판정은"
+            report["summary"] = next((p for p in paragraphs if order in p), result["decision"]["basis"])
         _judgment(report, judge)
     elif judge and judgment_view:
         # 시작월·판별 상태·축소 검사 범위는 화면에서 설명한 행과 문장을 그대로 보존한다.

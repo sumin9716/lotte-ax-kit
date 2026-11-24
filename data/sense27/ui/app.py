@@ -64,6 +64,9 @@ def workspace_style():
         border-top: 4px solid #bd263e; padding-top: .8rem;
     }
     .st-key-result-actions {border-inline-start: 4px solid #bd263e;}
+    .st-key-judgment-comparison[data-testid="stVerticalBlock"],
+    .st-key-judgment-comparison [data-testid="stVerticalBlock"] {gap: .25rem;}
+    .st-key-judgment-comparison h3 {padding-block: .15rem;}
     .st-key-market-signals [data-testid="stMetric"] {
         background: var(--secondary-background-color); border-radius: .5rem; padding: .85rem 1rem;
     }
@@ -137,7 +140,7 @@ def show_production_ensemble():
         snapshot = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return
-    with st.expander("2027년 일본 생산량 · 세 모델 혼합 전망"):
+    with st.expander("선구매·반동을 따로 가정하지 않은 비교 전망"):
         st.caption(f"일본 경제산업성(METI)의 4.0kW 이하 분리형 에어컨 실내기 생산량 · "
                    f"{snapshot['observation_through']} 실적까지 반영 · {snapshot['issue_month']} 전망")
         st.metric("2027년 연간 예상 생산량", f"{snapshot['annual_units']:,.0f}대")
@@ -148,6 +151,18 @@ def show_production_ensemble():
                    f"물량가중 절대오차율(WAPE)은 혼합 모델 {snapshot['test_wape_pct']:.2f}%, "
                    f"계절 평균 단독 {snapshot['seasonal_test_wape_pct']:.2f}%입니다. 낮을수록 정확합니다.")
         rows = snapshot["months"]
+        st.write(f"검증 {snapshot['evaluation_months']}개월 중 {snapshot['test_months_under']}개월에서 실제 생산량보다 낮게 전망했습니다. "
+                 f"검증 기간 합계 기준 편향은 {snapshot['test_bias_pct']:.2f}%입니다.")
+        quarter = [row["month"] for row in rows[:3]]
+        comparison = dispatch("compare_scenarios")
+        index_note = f"1~3월 평균 생산지수는 비교 전망에서 {snapshot['q1_mean_index']:.2f}입니다."
+        if len(quarter) == 3 and all(month in comparison.get("months", []) for month in quarter):
+            positions = [comparison["months"].index(month) for month in quarter]
+            indices = [sum(s["index"][i] for i in positions) / len(positions) for s in comparison["scenarios"]]
+            if indices:
+                span = f"{min(indices):.2f}" if min(indices) == max(indices) else f"{min(indices):.2f}~{max(indices):.2f}"
+                index_note += f" 같은 기간 선구매 시나리오 지수는 {span}입니다."
+        st.caption(answer_markdown(index_note + " 발주 판정에는 이 비교 전망을 쓰지 않고 선구매 시나리오를 사용합니다."))
         plot_monthly([r["month"] for r in rows], {"혼합 전망": [r["production_units"] for r in rows]},
                      "대", "production-ensemble-2027")
         st.dataframe([{"월": r["month"], "예상 생산량(대)": round(r["production_units"])} for r in rows],
@@ -314,7 +329,10 @@ def render_turn(turns, number, mode, session_key):
         answer, detail_text = reply["answer"], ""
         additional = ""
         if "rule_tool_count" in claude:
-            answer, _, additional = answer.partition(f"\n\n**{agent_views.CLAUDE_ADDITIONAL}**\n\n")
+            for label in (agent_views.CLAUDE_ADDITIONAL, "Claude가 추가로 조회한 자료"):
+                if f"\n\n**{label}**\n\n" in answer:
+                    answer, _, additional = answer.partition(f"\n\n**{label}**\n\n")
+                    break
         judge_call = next((c for c in trace if c["tool"] == "judge_now" and "error" not in c["result"]), None)
         judgment = judge_call["result"] if judge_call else None
         judgment_changes = judge_call["args"].get("changes", []) if judge_call else []
@@ -336,7 +354,7 @@ def render_turn(turns, number, mode, session_key):
             full_list = agent_views.cards(evidence)
             if answer == full_list or answer.startswith(full_list + "\n\n"):
                 # Opus가 함께 조회한 시나리오 등은 상세 결과에 두고, 요청한 근거를 먼저 보여 준다.
-                detail_text = "\n\n".join(filter(None, (answer[len(full_list):].strip(), detail_text)))
+                additional = "\n\n".join(filter(None, (answer[len(full_list):].strip(), additional)))
                 answer = full_list
                 primary = {card["id"] for card in counter_cards[:2]}
                 pairs = [(card, cite) for card, cite in zip(
@@ -398,12 +416,12 @@ def render_turn(turns, number, mode, session_key):
         detail_cards = [card for card in cards if card["id"] not in panel_ids]
         if judgment or assumptions or notes or detail_cards or citations or detail_text:
             detail_label = "판정 근거와 출처" if judgment else "조회한 근거와 출처"
-            if counter_cards and detail_text:
-                detail_label = "추가 조회 결과와 출처"
             with st.expander(detail_label):
                 if detail_text:
                     st.markdown(answer_markdown(detail_text, cards))
                 if judgment:
+                    if reply.get("judgment_view") == "order":
+                        st.markdown(answer_markdown(agent_views.judgment_reason(judgment)))
                     if overview and overview not in reply["answer"]:
                         st.markdown(answer_markdown(overview))
                     st.markdown("**가정별 판별 상태**")
@@ -631,8 +649,10 @@ def japan_ac_workspace(scope):
         sessions[session_key] = sessions.pop(legacy_key)
     if reset or session_key not in sessions:
         provider = "anthropic" if mode == "Claude" else "offline"
-        sessions[session_key] = {"agent": Conversation(provider=provider, model=model), "turns": []}
+        sessions[session_key] = {"agent": Conversation(provider=provider, model=model, settings=claude_settings), "turns": []}
     session = sessions[session_key]
+    if not hasattr(session["agent"], "settings"):  # 화면 재시작 전부터 열려 있던 대화
+        session["agent"].settings = claude_settings
     # 기본 위치의 chat_input은 본문을 대화 끝으로 자동 스크롤한다.
     # 하단 영역을 직접 지정하면 입력창 위치를 유지하면서 본문을 독립적으로 읽을 수 있다.
     input_bar = st.bottom if hasattr(st, "bottom") else st.container()

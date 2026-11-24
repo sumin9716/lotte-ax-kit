@@ -17,7 +17,7 @@ from . import agent_views as view
 from . import series, tools
 from .agent_conditions import (BAND, LEAD_INPUT, SHORT_BAND, Context, MissingBandValue, conditional_lead, inputs,
                                normalize_number_commas, requests_new_lead, scenario_in)
-from .claude_config import claude_timeout_seconds
+from .claude_config import claude_timeout_seconds, environment_settings
 from .historical_queries import historical_answer
 from .scenarios import ScenarioError, effective_params
 
@@ -189,10 +189,11 @@ class Turn:
 class Conversation:
     """한 사용자 대화의 상태와 도구 기록. Streamlit에서는 session_state에 하나씩 둔다."""
 
-    def __init__(self, provider="offline", model=None, client=None):
+    def __init__(self, provider="offline", model=None, client=None, *, settings=environment_settings):
         if provider not in ("offline", "anthropic"):
             raise ValueError("provider는 offline 또는 anthropic입니다.")
         self.provider, self.model, self.client = provider, model, client
+        self.settings = settings
         self._pending_message = None
         self.context = Context()
         self.history = []
@@ -295,8 +296,13 @@ class Conversation:
                     if event.get("note"):
                         text += "\n\n" + event["note"]
             return text + turn.citations(e["evidence"] for e in events if e.get("evidence")), False
+        decision_topic = re.search(r"판[정단](?!\s*(?:폭|선))|앞당|유지|축소", q)
+        confidence = bool(decision_topic and re.search(r"믿|신뢰|정확|맞았|검증", q)) or (
+            ctx.last_was_judgment and re.fullmatch(r"(?:정확한가요|맞았나요|검증했나요|믿을\s*수\s*있나요)[?.!\s]*", q))
+        reason = bool(decision_topic and re.search(r"왜|이유|어째서|근거(?:가|는)?\s*(?:뭐|무엇)", q)) or (
+            ctx.last_was_judgment and re.fullmatch(r"(?:왜(?:요|인가요)?|어째서(?:요)?|(?:그\s*)?(?:이유|근거)[가은는]?\s*(?:뭐|무엇).*?)[?.!\s]*", q))
         validation = re.search(r"백\s*테스트|(?:예측|전망)\s*(?:오차|정확|성능)|(?:과거|모델|모형|예측기)의?\s*(?:정확도|성능)|(?:예측|전망|과거|추정).{0,24}(?:정확|잘\s*맞|맞았|맞혔|맞췄|검증)", q)
-        if validation and not re.search(r"(?:기기|냉방|제품|에너지효율)\s*(?:모델)?의?\s*성능", q):
+        if validation and not confidence and not re.search(r"(?:기기|냉방|제품|에너지효율)\s*(?:모델)?의?\s*성능", q):
             from .model_validation import answer_validation
             return answer_validation(turn), False
         tax_case = ("2019" in q and re.search(r"증세|소비세|세금|세율|선구매|반동|반납\s*(?:률|비율)", q)) or (
@@ -342,6 +348,21 @@ class Conversation:
 
         catalog = self.catalog
         year = next(p["default"][:4] for p in catalog["parameters"] if p["param"] == "rebound_start")
+        if re.search(r"대당|한\s*대당", q) and re.search(r"몇\s*(?:kg|킬로그램)|(?:kg|중량|사용량).{0,5}얼마", q, re.I) and "ABS" in q.upper():
+            return ("대당 ABS 사용량에는 기본값이 없습니다. 적용할 기종의 중량과 발주시차를 지정하면 톤수를 계산합니다.\n\n"
+                    + turn.answer("get_evidence", ids=["E-JP-306"])), False
+        if (re.search(r"한국|우리나라", q) and re.search(r"대일|일본(?:향|으로|에)", q)
+                and "ABS" in q.upper() and "수출" in q and re.search(r"올해|최근", q)
+                and not re.search(r"\d+\s*(?:년|월)", q)):
+            return turn.answer("get_evidence", ids=["E-JP-305", "E-JP-309", "E-JP-307"]), False
+        if re.search(r"회계\s*연도\s*상반기", q) and "출하" in q:
+            result = turn.call("get_evidence", ids=["E-JP-308"])
+            card = next((c for c in result["cards"] if not c.get("error")), None)
+            requested = re.search(r"(20\d{2})\s*(?:년\s*)?회계", q)
+            if not card or (requested and requested[1] not in card["period"]):
+                return "요청한 회계연도 상반기의 일본 국내향 출하 자료를 확인할 수 없습니다.", False
+            return (f"{card['period']}의 국내향 출하는 {card['value']:,}대입니다.\n\n"
+                    + view.render("get_evidence", result)), False
         historical = historical_answer(turn, q, year)
         if historical is not None:
             return historical if turn.trace else view.input_guidance(historical), False
@@ -380,10 +401,14 @@ class Conversation:
             return turn.answer("list_scenarios"), True
 
         replay_followup = prior_pending == "replay" and (supplied or unclear_lead)
-        if re.search(r"과거\s*(?:판정|재생)|재생|있었다면|올봄에|당시부터|(?:매달|달마다).*(?:판단|판정|했을)", q) or replay_followup:
+        if confidence or re.search(r"과거\s*(?:판정|재생)|재생|있었다면|올봄에|당시부터|(?:매달|달마다).*(?:판단|판정|했을)", q) or replay_followup:
             last = series.ym(max(series.meti("production")))
+            if confidence:
+                last = _judgment_cutoff(q, ctx.judge_as_of, followup=True) or last
             dates = _dated(q, last[:4])
             start = dates[0] if dates else (ctx.replay_start if prior_pending == "replay" else None)
+            if confidence and not start:
+                start = series.ym(series.shift(series.parse_ym(last), -2))
             if not start:
                 if "봄" not in q:
                     ctx.pending = "replay"
@@ -399,6 +424,8 @@ class Conversation:
                 raise ValueError(f"시작월부터 보유 실적월 {last}까지 재생할 수 있습니다.")
             ctx.pending = None
             text = turn.answer("judge_replay", start=start, end=end, lead_months=ctx.lead)
+            if confidence:
+                text += "\n\n이 재생은 당시 실적으로 낸 판정을 보여 줍니다. 실제 발주 성과나 적중률은 이 자료로 확인할 수 없습니다."
             text += "\n\n재생에는 매 원점의 관측 신호와 시나리오의 기본 판정 폭을 사용했습니다."
             if ctx.changes or ctx.scenario_changes or re.search(r"판정\s*폭|가정\s*변경|같은\s*조건", q):
                 text += " 대화에서 바꾼 가정은 이 과거 재생에 적용되지 않습니다."
@@ -424,14 +451,15 @@ class Conversation:
                 ctx.pending = "judge"
             return lead_question, False
         rebound = not (fit or reduction) and re.search(r"반동.{0,8}(?:몇\s*월|언제)|반동(?:의)?\s*시작월[은는]?\s*[?.!]*$|한\s*달로\s*(?:찍|정해)|언제.{0,7}구분", q)
-        lead_only = not prior_pending and re.fullmatch(LEAD_INPUT + r"(?:이?면(?:요)?|일\s*때|입니다|이에요|예요|로(?:요)?)?[?.!\s]*", q)
+        lead_only = not prior_pending and re.fullmatch(
+            LEAD_INPUT + r"(?:이?면(?:요|\s*어떻게\s*되나요)?|으?로\s*(?:바꾸|늘리|줄이)면(?:요)?|일\s*때|입니다|이에요|예요|로(?:요)?)?[?.!\s]*", q)
         band = re.search(BAND, q)
         if ctx.last_was_judgment and re.fullmatch(r"(?:그럼\s*)?\d+(?:\.\d+)?\s*%\s*(?:이?면(?:요)?|로)?[?.!\s]*", q):
             return "어느 가정에 적용할 비율입니까? 판정 폭을 바꾸려면 ‘판정 폭’과 적용할 값을 함께 알려 주십시오.", False
         judgment_request = re.search(r"판정|판단|앞당|준비.{0,10}(?:언제|지금|줄|유지)|지금.{0,12}(?:발주|공급|주문)|언제.{0,5}(?:발주|주문)|(?:주문|발주).{0,15}(?:해야|할까|늘릴|줄일|당길|추가|할지)|(?:주문|발주)\s*준비", q)
         if re.search(r"(?:구매|발주|조달|공급\s*준비)\s*(?:검토\s*)?(?:보고서|브리핑)", q):
             judgment_request = True
-        is_judge = bool(fit or reduction or rebound or lead_only or followup_lead or (judgment_request and not band))
+        is_judge = bool(reason or fit or reduction or rebound or lead_only or followup_lead or (judgment_request and not band))
         is_tonnes = bool(re.search(r"몇\s*톤|톤수|톤으로|대당|kg", q, re.I))
         if prior_pending and supplied:
             is_judge |= prior_pending == "judge"
@@ -467,7 +495,7 @@ class Conversation:
             elif is_change and not any((is_tonnes, is_judge)) and (not explicit_scenario or re.search(r"%|kg|가격|시차|비중", q)):
                 raise ValueError("바꿀 가정과 적용할 값을 알려 주십시오. 늘어나는 물량과 줄어드는 물량의 일본 내 생산 몫은 따로 입력할 수 있습니다.")
         if is_judge:
-            cutoff = _judgment_cutoff(q, ctx.judge_as_of, followup=prior_pending == "judge" or is_change or band or reduction or fit)
+            cutoff = _judgment_cutoff(q, ctx.judge_as_of, followup=prior_pending == "judge" or reason or is_change or band or reduction or fit)
             ctx.judge_as_of = cutoff
             ctx.pending = "judge" if ctx.lead is None and not (fit or rebound) else None
             if reduction and ctx.lead is None:
@@ -513,6 +541,8 @@ class Conversation:
                 text = f"판정 폭을 {band_value}%로 바꿔 다시 계산했습니다. " + text
             if not turn.preview and any(c["param"] == "band_pct" for c in ctx.changes):
                 text += "\n\n사용자가 변경한 판정 폭을 적용한 조건부 결론입니다."
+            if reason and turn.judgment_view == "order":
+                text = view.judgment_reason(r) + "\n\n" + text
             if cutoff:
                 source = turn.call("lookup_series", series_name="jp_production", start=cutoff, end=cutoff)
                 return text + "\n\n" + "\n".join(source.get("citations", [])), False
@@ -598,9 +628,7 @@ class Conversation:
         return response
 
     def _online(self, question, ctx, turn, needs_tool, deadline):
-        from .claude_config import claude_settings
-
-        api_key, configured_model = claude_settings()
+        api_key, configured_model = self.settings()
         model = self.model or configured_model
         if self.client is None:
             if not api_key:

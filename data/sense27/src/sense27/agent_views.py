@@ -6,7 +6,24 @@ import re
 from .agent_conditions import RATIO_PARAMS
 
 INDEX_DISPLAY_NOTE = "지수는 소수 첫째 자리로 표시하며, 판정에는 반올림 전 값을 사용합니다."
-CLAUDE_ADDITIONAL = "Claude가 추가로 조회한 자료"
+CLAUDE_ADDITIONAL = "추가 조회 결과와 출처"
+
+
+def judgment_reason(result):
+    """저장된 턴은 당시 도구가 반환한 필드만으로 설명한다."""
+    basis = result["decision"]["basis"]
+    if any("window_start" not in row for row in result["scenarios"]):
+        lines = [basis]
+    else:
+        try:
+            from .judgment_reason import reason_lines
+        except ModuleNotFoundError as exc:
+            if exc.name != __package__ + ".judgment_reason":
+                raise
+            lines = [basis]
+        else:
+            lines = reason_lines(result)
+    return "**판단 이유**\n\n" + "\n\n".join(lines)
 
 
 def num(x, digits=1):

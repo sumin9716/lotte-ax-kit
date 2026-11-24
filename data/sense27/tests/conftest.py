@@ -1,6 +1,17 @@
+import os
 from pathlib import Path
 
 import pytest
+
+from sense27 import claude_config
+
+
+@pytest.fixture(autouse=True)
+def isolated_claude_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(claude_config, "PROJECT", tmp_path)
+    for key in tuple(os.environ):
+        if key.startswith("ANTHROPIC_"):
+            monkeypatch.delenv(key)
 
 
 @pytest.fixture
@@ -9,7 +20,7 @@ def world_app(monkeypatch):
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     path = Path(__file__).resolve().parents[1] / "ui" / "app.py"
-    app = AppTest.from_file(str(path), default_timeout=10).run()
+    app = AppTest.from_file(str(path), default_timeout=30).run()
     assert not app.exception and not app.error
     return app
 

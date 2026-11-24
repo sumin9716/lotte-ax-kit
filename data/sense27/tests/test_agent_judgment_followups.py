@@ -1,0 +1,203 @@
+"""축소 시점·시나리오 판별 후속 질문과 모델 도구 호출의 맥락을 검증한다."""
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from sense27 import agent_views, tools
+from sense27.agent_app import Conversation
+
+
+LEAD = "발주시차 2개월"
+BAND = "판정 폭을 15%로 바꾸면 지금 발주는?"
+REDUCTIONS = ("그럼 언제부터 줄여야 하나요?", "언제 발주를 줄이기 시작하나요?", "축소는 언제부터?")
+FITS = ("지금은 어떤 시나리오에 가장 가까운가요?", "어느 시나리오가 맞나요?", "현재 실적에 가장 부합하는 시나리오는?")
+CHANGES = [{"param": "band_pct", "op": "set", "value": 15}]
+
+
+def judgment(reply):
+    calls = [t for t in reply["trace"] if t["tool"] == "judge_now"]
+    assert len(calls) == 1
+    return calls[0]
+
+
+@pytest.mark.parametrize("question", REDUCTIONS)
+def test_reduction_timing_uses_order_months_and_release(question):
+    chat = Conversation()
+    chat.ask(LEAD)
+    reply = chat.ask(question)
+    call = judgment(reply)
+    assert call["args"] == {"lead_months": 2}
+    text = reply["answer"]
+    assert "축소" in text.splitlines()[0] and "2027-03" in text.splitlines()[0]
+    for row in call["result"]["scenarios"]:
+        assert f"| {row['label']} | {row['reduce_order_from'] or '계산 기간에 없음'} |" in text
+    assert "구분할 수 없" in text and "2027-06" in text
+
+
+def test_reduction_asks_for_lead_then_resumes_original_question():
+    chat = Conversation()
+    reply = chat.ask(REDUCTIONS[0])
+    assert "발주시차가 필요" in reply["answer"] and not reply["trace"]
+    reply = chat.ask("두 달")
+    assert judgment(reply)["args"] == {"lead_months": 2}
+    assert "축소" in reply["answer"].splitlines()[0] and "2027-03" in reply["answer"].splitlines()[0]
+
+
+def test_reduction_keeps_changed_band_without_using_default_dates():
+    chat = Conversation()
+    chat.ask(LEAD)
+    chat.ask(BAND)
+    reply = chat.ask(REDUCTIONS[-1])
+    assert judgment(reply)["args"] == {"lead_months": 2, "changes": CHANGES}
+    assert "2027-03" not in reply["answer"]
+    assert reply["answer"].count("| 계산 기간에 없음 |") == 4
+
+
+@pytest.mark.parametrize("intervening", [
+    "반대 근거를 보여 주세요.", "최근 시장 신호는?", "2027년 일본 내 생산은 어떻게 될까요?", "빠른 반동 시나리오를 보여 주세요.",
+])
+@pytest.mark.parametrize("followup", [REDUCTIONS[0], "지금 발주는?", FITS[0]])
+def test_confirmed_lead_and_band_survive_intervening_questions(intervening, followup):
+    chat = Conversation()
+    chat.ask("발주시차가 두 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?")
+    chat.ask(BAND)
+    chat.ask(intervening)
+    reply = chat.ask(followup)
+    assert judgment(reply)["args"] == {"lead_months": 2, "changes": CHANGES}
+    if followup == REDUCTIONS[0]:
+        assert reply["preview"].count("| 계산 기간에 없음 |") == 4
+    elif followup == FITS[0]:
+        assert "구분할 수 없" in reply["preview"]
+    else:
+        assert "발주 판정은 **유지**" in reply["answer"]
+
+
+@pytest.mark.parametrize(("lead", "last_order"), [(0, "2028-01"), (1, "2027-12"), (2, "2027-11"), (3, "2027-10")])
+def test_reduction_explains_average_and_cites_last_order_and_production_months(lead, last_order):
+    chat = Conversation()
+    chat.ask(f"발주시차 {lead}개월")
+    reply = chat.ask(REDUCTIONS[0])
+    assert {t["tool"] for t in reply["trace"]} <= {spec["name"] for spec in tools.TOOL_SPECS}
+    rows = judgment(reply)["result"]["scenarios"]
+    assert {(s["path_end"], s["reduce_checked_until"]) for s in rows} == {("2028-03", last_order)}
+    text = reply["preview"]
+    assert text in reply["answer"] and "3개월 평균지수가 축소 기준선 이하" in text
+    assert text.count(f"생산 전망은 {rows[0]['path_end']}까지") == 1
+    assert text.count(f"마지막 발주월은 {last_order}") == 1
+
+
+def test_reduction_uses_each_rows_reported_bounds_without_deriving_dates():
+    result = tools.judge_now(lead_months=2, changes=CHANGES)
+    rows = result["scenarios"]
+    for row in rows:
+        row.update(path_end="2028-04", reduce_checked_until="2027-12")
+    rows[1].update(path_end="2028-05", reduce_checked_until="2027-10")
+    rows[2].update(path_end=None, reduce_checked_until=None)
+    text = agent_views.reduction_schedule(result)
+    assert "| 시나리오 | 축소 시작 발주월 | 생산 경로의 마지막 달 | 마지막으로 검사한 발주월 |" in text
+    assert f"| {rows[0]['label']} | 계산 기간에 없음 | 2028-04 | 2027-12 |" in text
+    assert f"| {rows[1]['label']} | 계산 기간에 없음 | 2028-05 | 2027-10 |" in text
+    assert f"| {rows[2]['label']} | 계산 불가 | 확인 불가 | 확인 불가 |" in text
+
+
+def test_reduction_common_path_does_not_imply_checked_order_month():
+    result = tools.judge_now(lead_months=2, changes=CHANGES)
+    for row in result["scenarios"]:
+        row.update(path_end="2028-04", reduce_checked_until=None)
+    text = agent_views.reduction_schedule(result)
+    assert text.count("2028-04") == 1 and "마지막 발주월은 확인할 수 없습니다" in text
+    assert "| 계산 기간에 없음 |" not in text
+    result["scenarios"][0]["reduce_checked_until"] = "2027-10"
+    text = agent_views.reduction_schedule(result)
+    assert text.count("2028-04") == 1 and "2027-10" in text
+    assert "| 시나리오 | 축소 시작 발주월 | 마지막으로 검사한 발주월 |" in text
+
+
+@pytest.mark.parametrize("question", FITS)
+@pytest.mark.parametrize("prior_judgment", [False, True])
+def test_fit_reports_observed_axes_and_unresolved_axes(question, prior_judgment):
+    chat = Conversation()
+    if prior_judgment:
+        chat.ask(LEAD)
+        chat.ask(BAND)
+    reply = chat.ask(question)
+    call = judgment(reply)
+    assert call["args"] == ({"lead_months": 2, "changes": CHANGES} if prior_judgment else {})
+    assert "구분할 수 없" in reply["answer"].splitlines()[0]
+    assert "발주시차가 필요" not in reply["answer"]
+    for axis in call["result"]["axes"]:
+        assert f"| {axis['label']} | {axis['status']} |" in reply["answer"]
+        if axis["distinguishable_from"]:
+            assert axis["distinguishable_from"] in reply["answer"]
+    assert not any(t["tool"] == "compare_scenarios" for t in reply["trace"])
+
+
+def model_requesting(name, arguments):
+    call = SimpleNamespace(type="function_call", name=name, arguments=json.dumps(arguments), call_id="test")
+    client = Mock()
+    client.responses.create.side_effect = [SimpleNamespace(output=[call]), SimpleNamespace(output=[])]
+    return client
+
+
+@pytest.mark.parametrize("arguments", [{"lead_months": 2}, {}, {"changes": []}])
+def test_online_judge_with_omitted_changes_returns_only_current_decision(arguments):
+    chat = Conversation(provider="openai", model="test", client=model_requesting("judge_now", {"lead_months": 2}))
+    chat.ask(LEAD)
+    chat.client = model_requesting("judge_now", arguments)
+    reply = chat.ask(BAND)
+    assert reply["provider"] == "openai"
+    assert "발주 판정은 **유지**" in reply["answer"] and "발주 판정은 **앞당김**" not in reply["answer"]
+    assert judgment(reply)["args"] == {"lead_months": 2, "changes": CHANGES}
+    outputs = chat.client.responses.create.call_args.kwargs["input"]
+    result = json.loads(outputs[-1]["output"])
+    assert result["decision"]["now"] == "유지"
+
+
+@pytest.mark.parametrize("tool", ["run_forecast", "what_if"])
+def test_online_forecast_gets_the_same_changes_as_the_judgment(tool):
+    chat = Conversation(provider="openai", model="test", client=model_requesting("judge_now", {"lead_months": 2}))
+    chat.ask(LEAD)
+    chat.client = model_requesting(tool, {"scenario_id": "B_fast_from_april"})
+    reply = chat.ask(BAND)
+    call, = [t for t in reply["trace"] if t["tool"] == tool]
+    assert call["args"] == {"scenario_id": "B_fast_from_april", "changes": CHANGES, "lead_months": 2}
+    result = call["result"].get("after", call["result"])
+    assert result["band"]["pct"] == 15
+
+
+@pytest.mark.parametrize("name, arguments", [
+    ("compare_scenarios", {}),
+    ("judge_replay", {"start": "2026-07", "end": "2026-09", "lead_months": 2}),
+    ("judge_now", {"lead_months": 2, "changes": [{"param": "band_pct", "op": "set", "value": 10}]}),
+])
+def test_online_incompatible_or_conflicting_call_returns_error_to_model(name, arguments):
+    chat = Conversation(provider="openai", model="test", client=model_requesting("judge_now", {"lead_months": 2}))
+    chat.ask(LEAD)
+    chat.client = model_requesting(name, arguments)
+    reply = chat.ask(BAND)
+    assert "발주 판정은 **유지**" in reply["answer"] and "발주 판정은 **앞당김**" not in reply["answer"]
+    result = json.loads(chat.client.responses.create.call_args.kwargs["input"][-1]["output"])
+    assert "error" in result
+
+
+def test_online_current_judgment_rejects_unrequested_past_month():
+    chat = Conversation(provider="openai", model="test", client=model_requesting("judge_now", {"as_of": "2026-07"}))
+    reply = chat.ask("발주시차 두 달이면 지금 공급 준비를 앞당겨야 하나요?")
+    calls = [t for t in reply["trace"] if t["tool"] == "judge_now"]
+    assert [t["args"] for t in calls if "error" not in t["result"]] == [{"lead_months": 2}]
+    assert "error" in json.loads(chat.client.responses.create.call_args.kwargs["input"][-1]["output"])
+    assert "112.7" in reply["answer"] and "104.4" not in reply["answer"]
+
+
+@pytest.mark.parametrize("tool", ["run_forecast", "what_if"])
+def test_online_selected_scenario_rejects_other_forecast(tool):
+    chat = Conversation(provider="openai", model="test", client=model_requesting("run_forecast", {"scenario_id": "B_fast_from_april"}))
+    chat.ask("빠른 반동 시나리오를 보여 주세요.")
+    chat.client = model_requesting(tool, {"scenario_id": "A_demand_holds", **({"changes": []} if tool == "what_if" else {})})
+    reply = chat.ask("그 시나리오의 생산 전망은?")
+    assert "95.43" in reply["answer"] and "103.06" not in reply["answer"]
+    result = json.loads(chat.client.responses.create.call_args.kwargs["input"][-1]["output"])
+    assert "error" in result and "시나리오" in result["error"]
+    assert [t["args"]["scenario_id"] for t in reply["trace"] if "scenario_id" in t["args"] and "error" not in t["result"]] == ["B_fast_from_april"]

@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-from sense27 import evidence, scenarios, tools
+from sense27 import evidence, scenarios, series, tools
 from sense27.agent_app import Conversation
 
 EVALS = Path(__file__).resolve().parents[1] / "evals"
@@ -16,7 +16,16 @@ grader = run_path(str(EVALS / "run_evals.py"))
 check_tool_answer = grader["check_tool_answer"]
 
 
-def test_claude_eval_reports_failed_provider_and_rejects_fallback(monkeypatch, capsys):
+@pytest.fixture
+def isolated_claude(tmp_path, monkeypatch):
+    from sense27 import claude_config
+
+    monkeypatch.setattr(claude_config, "PROJECT", tmp_path)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "fixture-model")
+
+
+def test_claude_eval_reports_failed_provider_and_rejects_fallback(isolated_claude, monkeypatch, capsys):
     client = Mock()
     client.messages.create.side_effect = RuntimeError("unreachable test provider")
     chat = Conversation(provider="anthropic", model="test-model", client=client)
@@ -910,3 +919,171 @@ def test_global_band_applies_to_every_scenario_and_persists(case_data, defect, b
     assert {f["turn"] for f in row["failures"]} == bad_turns
     if defect == "one_row_at_default":
         assert {f["turn"] for f in row["failures"] if "네 시나리오 모두에 판정 폭" in f["detail"]} == bad_turns
+
+
+def judgment_with_returned_period(name, args):
+    """보고서 채점의 양성 대조용. 시험 더블에서만 도구가 계산 기간을 명시적으로 반환한다."""
+    result = tools.dispatch(name, args)
+    if name == "judge_now" and result.get("decision", {}).get("now"):
+        start = series.shift(series.parse_ym(result["order_month"]), result["lead_months"])
+        result = {**result, "target_production_months": [series.ym(series.shift(start, i)) for i in range(3)]}
+    return result
+
+
+@pytest.mark.parametrize("case_id", ["R64", "R65", "R66"])
+def test_report_accepts_period_returned_by_this_turn(case_data, case_id):
+    row = evaluate_replies(case_data, case_id, {}, judgment_with_returned_period)
+    assert row["passed"], row["failures"]
+
+
+@pytest.mark.parametrize(("case_id", "defect", "kind"), [
+    ("R64", "extra_number", "number"), ("R65", "wrong_cutoff", "field"),
+    ("R66", "swap_row_actions", "field"), ("R67", "invent_window", "field"),
+    ("R68", "borrow_prior_amount", "number"), ("R68", "invent_decision", "field"),
+    ("R64", "swap_thresholds", "field"), ("R65", "extra_date", "number"),
+    ("R68", "invent_summary_decision", "field"), ("R66", "false_summary_decision", "field"),
+])
+def test_report_rejects_wrong_values_in_actual_cases(case_data, monkeypatch, case_id, defect, kind):
+    real_builder = grader["build_report"]
+
+    def altered(question, reply):
+        report = real_builder(question, reply)
+        if defect == "extra_number":
+            report["summary"] += " 추가 구매량은 987654321톤입니다."
+        elif defect == "wrong_cutoff":
+            report["as_of"] = report["as_of"].replace("생산 2026-03", "생산 2026-09")
+        elif defect == "swap_row_actions":
+            rows = report["tables"][0]["rows"]
+            assert rows[0][2] != rows[1][2]
+            rows[0][2], rows[1][2] = rows[1][2], rows[0][2]
+        elif defect == "invent_window":
+            report["tables"][0]["rows"][0][1] = "100.0"
+        elif defect == "borrow_prior_amount":
+            report["actions"].append("직전 지수는 112.7입니다.")
+        elif defect == "invent_decision":
+            report["decision"] = "앞당김"
+        elif defect == "invent_summary_decision":
+            report["summary"] += " 지금 발주 판정은 앞당김입니다."
+        elif defect == "false_summary_decision":
+            report["summary"] = report["summary"].replace("갈림입니다", "유지입니다") + " 갈림 시나리오를 비교했어요."
+        elif defect == "swap_thresholds":
+            items = next(s["items"] for s in report["sections"] if s["title"] == "적용한 발주 조건")
+            items[:] = [item.replace("115 이상", "85 이상").replace("85 이하", "115 이하") for item in items]
+        elif defect == "extra_date":
+            report["actions"].append("2039-12부터 적용합니다.")
+        return report
+
+    monkeypatch.setitem(grader["evaluate_case"].__globals__, "build_report", altered)
+    row = evaluate_replies(case_data, case_id, {}, judgment_with_returned_period)
+    assert not row["passed"]
+    assert any(f["type"] == kind and f["turn"] == len(row["turns"]) for f in row["failures"])
+
+
+def mock_messages(tool, args, *, fail_after_tool=False):
+    client = Mock()
+    marker = SimpleNamespace(type="text", text="모델이 지어낸 발주량 987654321톤")
+    request = SimpleNamespace(type="tool_use", name=tool, input=args, id="toolu_eval")
+    final = (RuntimeError(marker.text) if fail_after_tool else
+             SimpleNamespace(content=[marker], model="served-eval", stop_reason="end_turn"))
+    client.messages.create.side_effect = [SimpleNamespace(content=[marker, request], stop_reason="tool_use"), final]
+    return client
+
+
+@pytest.mark.parametrize(("tool", "args", "outcome"), [
+    ("judge_now", {"lead_months": 2}, "cached"),
+    ("search_evidence", {"stance": "counter", "limit": 2}, "additional"),
+    ("not_a_registered_tool", {}, "bad_tool"),
+    ("judge_now", {"lead_months": 3}, "bad_args"),
+    ("search_evidence", {"stance": "counter", "limit": 2}, "interrupted"),
+])
+def test_claude_tool_requests_match_the_screen_and_trace(isolated_claude, world_app, monkeypatch, tool, args, outcome):
+    from sense27 import agent_views
+
+    client = mock_messages(tool, args, fail_after_tool=outcome == "interrupted")
+    monkeypatch.setattr("anthropic.Anthropic", Mock(return_value=client))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-only")
+    app = world_app.selectbox(key="sense27_market").set_value("일본").run()
+    app.selectbox(key="sense27_product").set_value("가정용 에어컨").run()
+    question = "발주시차가 두 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"
+    local = Conversation(provider="offline").ask(question)
+    app.chat_input[0].set_value(question).run()
+    assert not app.exception and not app.error
+    session, = app.session_state["sense27_sessions"].values()
+    reply = session["turns"][-1]["reply"]
+    # 모델의 텍스트는 도구 요청 메시지와 마지막 응답 양쪽에 있다.
+    message = app.chat_message[-1]
+    screen = "\n".join(item.value for item in [*message.markdown, *message.caption])
+    assert "987654321" not in reply["answer"] + reply["note"] + screen
+    assert "앞당김" in screen and "112.7" in screen
+    assert client.messages.create.call_count == 2
+    block, = client.messages.create.call_args.kwargs["messages"][-1]["content"]
+    assert block["tool_use_id"] == "toolu_eval"
+    assert reply["trace"][:len(local["trace"])] == local["trace"]
+    extra = reply["trace"][len(local["trace"]):]
+    success = outcome in ("cached", "additional")
+    assert reply["provider"] == ("anthropic" if success else "offline")
+    assert reply.get("model") == ("served-eval" if success else None)
+    assert ("served-eval" in screen) == success
+    if not success:
+        assert reply["note"] and "오프라인" in screen
+    if outcome == "cached":
+        assert not extra
+        assert json.loads(block["content"]) == tools.dispatch(tool, args)
+    else:
+        call, = extra
+        assert (call["tool"], call["args"], call["result"]) == (tool, args, json.loads(block["content"]))
+        assert block["is_error"] == ("error" in call["result"]) == (outcome in ("bad_args", "bad_tool"))
+    if outcome == "additional":
+        result = tools.dispatch(tool, args)
+        assert extra[0]["result"] == result
+        assert reply["answer"] == local["answer"] + "\n\n" + agent_views.render(tool, result)
+        assert result["cards"][1]["id"] in screen
+    else:
+        assert reply["answer"] == local["answer"]
+
+
+def test_eval_cli_uses_claude_only_when_explicit(isolated_claude, monkeypatch, capsys):
+    client = mock_messages("observed_signals", {})
+    sdk = Mock(return_value=client)
+    monkeypatch.setattr("anthropic.Anthropic", sdk)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-only")
+    flags = ["--case", "G01", "--json"]
+    assert grader["main"](flags) == 0
+    offline = json.loads(capsys.readouterr().out)
+    assert offline["providers_used"] == {"offline": 1}
+    sdk.assert_not_called()
+    assert grader["main"]([*flags, "--provider", "anthropic", "--model", "requested-eval"]) == 0
+    online = json.loads(capsys.readouterr().out)
+    assert online["gate"] and online["providers_used"] == {"anthropic": 1}
+    assert online["results"][0]["turns"][0]["answer"] == offline["results"][0]["turns"][0]["answer"]
+    assert client.messages.create.call_args.kwargs["model"] == "requested-eval"
+    sdk.assert_called_once()
+
+
+def test_inactive_market_dispatches_no_analysis(isolated_claude, world_app, monkeypatch):
+    calls = Mock(wraps=tools.dispatch)
+    monkeypatch.setattr(tools, "dispatch", calls)
+    app = world_app.run()
+    app.selectbox(key="sense27_market").set_value("미국").run()
+    app.selectbox(key="sense27_product").set_value("가정용 에어컨").run()
+    assert not app.exception and any("서비스 준비 중" in m.value for m in app.info)
+    app.selectbox(key="sense27_market").set_value("일본").run()
+    assert not app.exception and app.selectbox(key="sense27_product").value is None
+    calls.assert_not_called()
+
+
+@pytest.mark.parametrize("lead", [0, 1, 3])
+def test_supply_workspace_judges_only_after_submit_with_selected_lead(isolated_claude, world_app, monkeypatch, lead):
+    calls = Mock(wraps=tools.dispatch)
+    monkeypatch.setattr(tools, "dispatch", calls)
+    app = world_app.selectbox(key="sense27_market").set_value("일본").run()
+    app.selectbox(key="sense27_product").set_value("가정용 에어컨").run()
+    app.radio(key="sense27_japan_workflow").set_value("공급 준비").run()
+    app.selectbox(key="sense27_lead_months").set_value(lead).run()
+    assert not any(c.args[0] == "judge_now" for c in calls.call_args_list)
+    next(b for b in app.button if b.label == "공급 준비 시점 판단").click().run()
+    assert not app.exception and not app.error
+    assert [c.args for c in calls.call_args_list if c.args[0] == "judge_now"] == [("judge_now", {"lead_months": lead})]
+    expected = tools.judge_now(lead_months=lead)
+    answer = app.chat_message[-1].markdown[0].value
+    assert expected["decision"]["now"] in answer and f"{lead}개월" in answer

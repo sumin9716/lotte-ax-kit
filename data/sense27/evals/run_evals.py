@@ -16,7 +16,8 @@ from jsonschema import Draft202012Validator
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from sense27 import evidence, tools
+from sense27 import evidence, series, tools
+from sense27.report_data import build_report
 
 CITATION = re.compile(r"E-[A-Za-z]+-[0-9]+")
 URL = re.compile(r"""https?://[^\s)\]>"']+""")
@@ -471,6 +472,95 @@ def collect_numbers(obj, numbers):
         numbers.update(v for v, _ in amounts(obj))
     elif isinstance(obj, (int, float)) and not isinstance(obj, bool):
         numbers.add(obj)
+
+
+REPORT_DATE = re.compile(r"(?<!\d)\d{4}-\d{2}(?:-\d{2})?(?!\d)")
+
+
+def report_values(value):
+    """도구 결과와 보고서에서 날짜는 한 값으로, 수량은 표시 단위와 자릿수를 보존해 읽는다."""
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from report_values(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from report_values(item)
+    elif isinstance(value, str):
+        text = CITATION.sub(" ", URL.sub(" ", value))
+        text = re.sub(r"(\d{4})년\s*(\d{1,2})월", lambda m: f"{m[1]}-{int(m[2]):02}", text)
+        yield from REPORT_DATE.findall(text)
+        for number, _, _ in line_mentions(REPORT_DATE.sub(" ", text)):
+            yield number
+    elif type(value) in (int, float):
+        yield Decimal(str(value))
+
+
+def check_purchase_report(kind, question, reply, calls):
+    report = build_report(question, reply)
+    problems = []
+    results = [r for _, _, r in calls]
+    references = set(report_values(results))
+    judgment = next((r for name, _, r in calls if name == "judge_now"), None)
+    tables = [t for t in report["tables"] if t["title"] == "시나리오별 발주 판단"]
+    sections = {s["title"]: s["items"] for s in report["sections"]}
+    if kind == "evidence":
+        issues_order = re.search(rf"발주\s*(?:판정|판단|결론)[은는이가 :]*(?:{ACTION.pattern})", report["summary"])
+        if judgment or report["decision"] or tables or report["as_of"] or "적용한 발주 조건" in sections or issues_order:
+            problems.append(("field", "근거만 조회한 보고서에 이전 발주 조건·판정·기준월이 남음"))
+        cards = {c["id"]: c for name, _, r in calls if name == "search_evidence" for c in r["cards"]}
+        if not report["sources"] or any(s["id"] not in cards or s["url"] != cards[s["id"]]["url"]
+                                        for s in report["sources"]):
+            problems.append(("citation", "보고서 출처가 이번 턴의 근거 카드와 불일치"))
+    elif not judgment:
+        problems.append(("tool", "구매 검토 보고서에 대조할 judge_now 호출 누락"))
+    else:
+        action = judgment["decision"]["now"]
+        summary = report["summary"]
+        if report["decision"] != (action or "") or recovery_decision(summary) != action or (not action and "보류" not in summary):
+            problems.append(("field", "보고서의 결론·요약과 decision.now 불일치"))
+        dates = set()
+        for name, _, result in calls:
+            cutoff = result.get("after", result).get("as_of")
+            if isinstance(cutoff, dict):
+                dates.update(f"{label} {cutoff[key]}" for key, label in
+                             (("production", "생산"), ("imports", "수입"), ("shipments", "출하")) if cutoff.get(key))
+            elif isinstance(cutoff, str):
+                dates.add(f"생산 {cutoff}")
+            elif name == "compare_scenarios" and result.get("months"):
+                dates.add(f"전망 대상 {result['months'][0]}~{result['months'][-1]}")
+            elif name == "lookup_series" and result.get("rows"):
+                dates.add(f"{result['label']} {result['rows'][0]['month']}~{result['rows'][-1]['month']}")
+        if set(report["as_of"].split(" · ")) != dates or stated_order_months(summary) != {judgment["order_month"]}:
+            problems.append(("field", "보고서 자료 기준 또는 발주월 불일치"))
+        rows = judgment["scenarios"]
+        expected_rows = [[r["label"], f"{r['window_index']:.1f}" if r["window_index"] is not None else "계산 불가",
+                          r["action_now"] or "보류", r["reduce_order_from"] or
+                          ("계산 기간에 없음" if r["reduce_checked_until"] else "계산 불가")] for r in rows]
+        if (len(tables) != 1 or tables[0]["columns"] != ["시나리오", "평균지수", "준비 판단", "축소 시작 발주월"]
+                or sorted(tables[0]["rows"]) != sorted(expected_rows)):
+            problems.append(("field", "보고서 시나리오별 지수·판정·축소 발주월 불일치"))
+        args = next(a for name, a, _ in calls if name == "judge_now")
+        scope = "사용자 지정" if any(c["param"] == "band_pct" for c in args.get("changes", [])) else "시나리오 기준"
+        lead = judgment["lead_months"]
+        conditions = {f"사용자 입력 발주시차 {lead}개월"}
+        conditions.update(f"{scope} 판정 폭 {r['band_pct']:g}% · 앞당김 기준 {r['advance_threshold']:g} 이상 · "
+                          f"축소 기준 {r['reduce_threshold']:g} 이하" for r in rows)
+        if action:
+            origin = series.parse_ym(judgment["order_month"])
+            start, end = (series.ym(series.shift(origin, lead + offset)) for offset in (0, 2))
+            # 계산식의 일치와 별개로 두 월의 수치 근거는 실제 반환값에서만 찾는다.
+            conditions.add(f"대상 생산 기간 {start}~{end} · 세 달 평균 생산지수")
+        if set(sections.get("적용한 발주 조건", [])) != conditions:
+            problems.append(("field", "보고서의 적용 조건과 해당 턴의 판정 입력·기준선 불일치"))
+
+    # 질문·모델명은 메타데이터다. 본문과 표, 사람이 읽는 출처 설명의 수치는 그 턴에서만 찾는다.
+    body = {k: v for k, v in report.items() if k not in ("question", "provider")}
+    numbers = [v for v in references if isinstance(v, Decimal)]
+    for value in sorted(set(report_values(body)) - references, key=str):
+        if isinstance(value, Decimal) and any(matches_displayed_value(value, n) for n in numbers):
+            continue
+        problems.append(("number", f"구매 검토 보고서에서 이번 턴 도구로 확인되지 않은 값 {value}"))
+    return problems
 
 
 def followup_checks(case_id, turn, calls, answer):
@@ -936,6 +1026,14 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
                     fail(kind, detail)
 
         if turn == len(case["turns"]):
+            if "purchase_report" in case:
+                try:
+                    problems = check_purchase_report(case["purchase_report"], question, response, calls)
+                except (KeyError, IndexError, TypeError, ValueError) as exc:
+                    fail("runtime", f"구매 검토 보고서를 검증할 수 없음 ({exc})")
+                else:
+                    for kind, detail in problems:
+                        fail(kind, detail)
             for name in case.get("must_call", []):
                 if name not in successful:
                     fail("tool", f"필수 도구 {name} 성공 호출 누락")

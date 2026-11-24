@@ -645,3 +645,39 @@ cases:
           check_action: true
           judge_rule: true
       3: *global_band_order
+
+  - id: R64
+    type: 판정 폭을 바꾼 턴의 구매 검토 보고서
+    turns: [*order_question, *band_question]
+    turn_checks: {1: *advance, 2: *hold}
+    purchase_report: judgment
+
+  - id: R65
+    type: 현재 판단 뒤 과거 실적 기준으로 다시 만든 구매 검토 보고서
+    turns: [*order_question, *march_order]
+    turn_checks: {1: *advance, 2: *march_judgment}
+    purchase_report: judgment
+
+  - id: R66
+    type: 시나리오마다 발주 판정이 갈리는 구매 검토 보고서
+    turns: ["발주시차가 3개월이고 판정 폭이 8%면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"]
+    tool_check:
+      tool: judge_now
+      args: {lead_months: 3, changes: [{param: band_pct, op: set, value: 8}]}
+      fields: [decision.now]
+    purchase_report: judgment
+
+  - id: R67
+    type: 관측값 부족으로 판정을 보류한 구매 검토 보고서
+    turns: ["2025년 8월 실적 기준, 발주시차 두 달이면 발주 판정은?"]
+    tool_check:
+      tool: judge_now
+      args: {lead_months: 2, as_of: "2025-08"}
+      missing_observations: [remaining_excess_rate, domestic_share_up]
+    purchase_report: judgment
+
+  - id: R68
+    type: 발주 결론 뒤 반대 근거만 조회한 턴의 구매 검토 보고서
+    turns: [*order_question, *counter_question]
+    turn_checks: {1: *advance, 2: *counter}
+    purchase_report: evidence

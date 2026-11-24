@@ -196,8 +196,7 @@ def test_claude_counter_evidence_keeps_additional_tool_output_in_details(japan_a
 
     chosen = cards[2]
     picker.set_value(chosen["id"]).run()
-    # 규칙이 이미 답한 질문은 Claude 왕복 한 번으로 끝난다. 카드를 골라도 호출 수는 그대로다.
-    assert not app.exception and client.messages.create.call_count == 1
+    assert not app.exception and client.messages.create.call_count == 2
     source = next(c.value for c in app.chat_message[-1].caption if c.value.startswith(chosen["id"]))
     assert chosen["publisher"] in source and chosen["url"] in unquote(source)
 

@@ -25,8 +25,7 @@ def environment_settings(defaults=None):
     return key.strip(), model.strip() or DEFAULT_MODEL
 
 
-def claude_settings():
-    """배포 화면은 저장소 또는 실행 ZIP의 .env를 환경 변수의 기본값으로 쓴다."""
+def _file_settings():
     settings = {}
     path = PROJECT / ".env"
     if not path.is_file() and PROJECT.name == "sense27" and PROJECT.parent.name == "data":
@@ -35,4 +34,20 @@ def claude_settings():
         from dotenv import dotenv_values
 
         settings = dotenv_values(path, interpolate=False, encoding="utf-8-sig")
-    return environment_settings(settings)
+    return settings
+
+
+def claude_settings():
+    """배포 화면은 저장소 또는 실행 ZIP의 .env를 환경 변수의 기본값으로 쓴다."""
+    return environment_settings(_file_settings())
+
+
+def claude_single_round():
+    """규칙이 이미 답한 질문에서 Claude 왕복을 한 번으로 끝낼지 정한다.
+
+    SENSE27_CLAUDE_SINGLE_ROUND=1 이면 Claude 가 첫 응답에서 고른 도구만 실행하고 끝낸다(답 하나에 약 5초).
+    기본은 꺼짐이다: 도구 결과를 돌려보내고 다음 응답까지 기다린다(약 20초). 환경 변수가 없으면 .env 의 값을 본다."""
+    value = os.environ.get("SENSE27_CLAUDE_SINGLE_ROUND")
+    if value is None:
+        value = _file_settings().get("SENSE27_CLAUDE_SINGLE_ROUND")
+    return str(value or "").strip().lower() in ("1", "true", "yes", "on")

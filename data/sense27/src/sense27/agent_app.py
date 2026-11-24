@@ -17,7 +17,7 @@ from . import agent_views as view
 from . import series, tools
 from .agent_conditions import (BAND, LEAD_INPUT, SHORT_BAND, Context, MissingBandValue, conditional_lead, inputs,
                                normalize_number_commas, requests_new_lead, scenario_in)
-from .claude_config import claude_timeout_seconds
+from .claude_config import claude_single_round, claude_timeout_seconds
 from .historical_queries import historical_answer
 from .scenarios import ScenarioError, effective_params
 
@@ -658,7 +658,8 @@ class Conversation:
                   {"type": "text", "text": "현재 상태 " + json.dumps(context, ensure_ascii=False)}]
         included = [] if needs_tool else [_lookup_key(t["tool"], t["args"]) for t in turn.trace if "error" not in t["result"]]
         outputs, successful = [], False
-        max_rounds = 4 if needs_tool else 1
+        # 사용자의 화면 검사는 도구 결과를 돌려보낸 뒤의 응답까지 센다. 한 번으로 끝내는 동작은 설정으로 켠다.
+        max_rounds = 1 if not needs_tool and claude_single_round() else 4
         for round_number in range(1, max_rounds + 1):
             turn.notify("waiting")
             response = self._request_message(turn, deadline, model=model, system=system, tools=specs,

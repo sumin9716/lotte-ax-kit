@@ -2,6 +2,8 @@
 
 근거 카드에 적은 숫자는 여기서 통계 파일로부터 다시 계산해 대조한다. 카드를 고치면 이 표도 함께 고친다.
 """
+import csv
+
 import pytest
 
 from sense27 import baseline, evidence, scenarios, series, signals, tools
@@ -76,6 +78,17 @@ def _china_share_2025():
     return year["China"] / year["World"] * 100
 
 
+def _tax_hike_snapshot():
+    path = series.SERIES_DIR / "jp_ac_tax_hike_2019_meti.csv"
+    with path.open(encoding="utf-8", newline="") as f:
+        return {row["month"]: row for row in csv.DictReader(f)}
+
+
+def _tax_hike_october_change(measure):
+    rows = _tax_hike_snapshot()
+    return (int(rows["2019-10"][measure]) / int(rows["2019-09"][measure]) - 1) * 100
+
+
 OBS = signals.observed()
 
 RECOMPUTE = {  # 근거 id: (다시 계산한 값, 허용 오차)
@@ -96,6 +109,7 @@ RECOMPUTE = {  # 근거 id: (다시 계산한 값, 허용 오차)
     "E-JP-017": (_kr_japan_late_2025, 0.05),
     "E-JP-018": (_kr_japan_share_2025, 0.005),
     "E-JP-019": (_lead_corr_max, 0.005),
+    "E-JP-220": (lambda: _tax_hike_october_change("manufacturer_sales"), 0.05),
 }
 
 
@@ -103,6 +117,18 @@ RECOMPUTE = {  # 근거 id: (다시 계산한 값, 허용 오차)
 def test_card_value_reproduces_from_series(card_id):
     fn, tol = RECOMPUTE[card_id]
     assert fn() == pytest.approx(CARDS[card_id]["value"], abs=tol + 1e-9)
+
+
+def test_tax_hike_card_reproduces_both_measures_and_the_next_month():
+    rows = _tax_hike_snapshot()
+    card = CARDS["E-JP-220"]
+    assert sorted(rows) == ["2019-09", "2019-10", "2019-11"]
+    assert all(row["source_url"] == card["url"] and row["unit"] == "台" for row in rows.values())
+    for measure, label in (("manufacturer_sales", "제조사 판매가"), ("production", "일본 내 생산이")):
+        change = f"{_tax_hike_october_change(measure):+.1f}%"
+        statement = card["claim_ko"].split(label, 1)[1].split("%", 1)[0] + "%"
+        assert change in statement
+        assert int(rows["2019-11"][measure]) > int(rows["2019-10"][measure])
 
 
 def test_series_cover_expected_months():

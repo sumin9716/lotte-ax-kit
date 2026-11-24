@@ -166,7 +166,7 @@ def result_chart(tool, result, key):
         st.dataframe([{"가정": a["label"], "판별 상태": a["status"], "구분 가능 시점": a["distinguishable_from"]}
                       for a in result["axes"]], hide_index=True, use_container_width=True)
     elif tool == "judge_replay":
-        st.dataframe([{"실적 기준월": s["as_of"], "생산 지수": s["production_index"],
+        st.dataframe([{"실적 기준월": s["as_of"], "발주월": s["order_month"], "생산 지수": s["production_index"],
                        "관측": s["reading"], "당시 판정": s["decision"]} for s in result["steps"]],
                      hide_index=True, use_container_width=True)
 

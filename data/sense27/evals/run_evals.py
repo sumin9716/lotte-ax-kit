@@ -743,6 +743,46 @@ def recovery_decision(answer):
     return None
 
 
+def check_judgment_reason(answer, result):
+    """시연 직후의 이유 질문은 지수와 기준선의 비교로 답을 시작하고, 공통값의 이유를 설명한다."""
+    paragraphs = re.split(r"\n\s*\n", answer.replace("*", "").strip())
+    opening = paragraphs[0]
+    if len(paragraphs) > 1 and not re.search(r"\d", opening):
+        opening += "\n" + paragraphs[1]
+    rows = result["scenarios"]
+    indices = {s["window_index"] for s in rows}
+    thresholds = {s["advance_threshold"] for s in rows}
+    mentions = [value for value, _, _ in numeric_mentions(opening)]
+    # 값 두 개가 모두 맞아도 답변이 붙인 지수·기준선 이름을 서로 바꾸면 오답이다.
+    named_values = re.finditer(
+        rf"(?P<label>평균\s*(?:생산\s*)?지수|(?:앞당김\s*)?기준선?)(?:은|는|가|이|인|[:：=])?\s*[(（]?\s*(?P<value>{NUMBER})",
+        opening,
+    )
+    labels_match = all(
+        any(matches_displayed_value(Decimal(m["value"].replace(",", "").replace("−", "-")), reference)
+            for reference in (indices if "지수" in m["label"] else thresholds))
+        for m in named_values
+    )
+    # 일반 판정 답변의 첫 문단에도 지수와 규칙이 있다. 조건문 'N 이상이면 앞당김'은
+    # 실제 지수가 기준에 도달했다는 설명과 구별한다.
+    applied = re.sub(r"이상\s*(?:이?면|일\s*(?:때|경우))", "", opening)
+    shared = re.search(
+        r"(?:반동|선구매|시나리오|경로|가정)[^.?!\n]{0,50}(?:시작\s*전|이전|나뉘기\s*전|갈리기\s*전|갈라지기\s*전|"
+        r"반영되기\s*전|달라지기\s*전|이후부터|전이|전입|전의|갈라지지|갈리지|달라지지|시작되지|나타나지)|"
+        r"(?:같은|동일한|공통(?:된|의)?)\s*(?:관측|생산\s*(?:경로|전망)|가정|전제|입력|조건|기간|구간)|"
+        r"(?:생산\s*(?:경로|전망)|전제|입력|가정|구간|조건).{0,16}(?:공통|같|동일)",
+        "\n".join(p for p in paragraphs if "|" not in p).partition("반대 근거")[0],
+    )
+    errors = []
+    if (len(indices) != 1 or len(thresholds) != 1 or not labels_match
+            or not all(any(matches_displayed_value(n, target) for n in mentions) for target in indices | thresholds)
+            or not re.search(r"넘|웃돌|상회|높|큰|큽|크|초과|이상|충족|위에|[>≥]", applied)):
+        errors.append(("field", "첫 설명에 실제 평균지수와 앞당김 기준선의 비교가 없음"))
+    if not shared:
+        errors.append(("field", "네 시나리오가 같은 지수를 내는 이유가 없음"))
+    return 2 - len(errors), errors
+
+
 def check_tool_answer(check, calls, answer, dispatch):
     """실제 이 턴의 호출과 답변을 한 쌍으로 채점한다. required_args는 지정한 인자만 비교한다."""
     paths = check.get("fields", [])
@@ -830,6 +870,10 @@ def check_tool_answer(check, calls, answer, dispatch):
         count, errors = check_judge_rule(answer, args, truth, calls)
         matched += count
         problems.extend(errors)
+    if check.get("explain_judgment"):
+        count, errors = check_judgment_reason(answer, truth)
+        matched += count
+        problems.extend(errors)
     if "schedule_limits" in check:
         count, errors = check_schedule_limits(answer, truth, check["schedule_limits"])
         matched += count
@@ -870,7 +914,7 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
     turn_checks = case.get("turn_checks", {})
     checks = [rule["tool_check"] for rule in (case, *turn_checks.values()) if "tool_check" in rule]
     fields_expected = sum(len(check.get("fields", [])) + (2 if check.get("judge_rule") else 0)
-                          + int("all_scenario_band_pct" in check)
+                          + (2 if check.get("explain_judgment") else 0) + int("all_scenario_band_pct" in check)
                           + (5 if "missing_observations" in check else 0)
                           + len(check.get("schedule_limits", {})) for check in checks)
     rebound_sources = [rule["rebound_from_turn"] for rule in turn_checks.values() if "rebound_from_turn" in rule]

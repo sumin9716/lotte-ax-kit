@@ -681,3 +681,105 @@ cases:
     turns: [*order_question, *counter_question]
     turn_checks: {1: *advance, 2: *counter}
     purchase_report: evidence
+
+  - id: R69
+    type: 두 달 발주 판정 뒤 발주시차 변경
+    turns: [*order_question, "발주시차가 석 달이면요?"]
+    turn_checks: *from_two_month_order
+    tool_check: *three_month_order_rows
+
+  - id: R70
+    type: 두 달 발주 판정 뒤 발주시차 변경
+    turns: [*order_question, "리드타임이 3개월이면?"]
+    turn_checks: *from_two_month_order
+    tool_check: *three_month_order_rows
+
+  - id: R71
+    type: 두 달 발주 판정 뒤 발주시차 변경
+    turns: [*order_question, "발주시차를 한 달로 줄이면 지금 발주는?"]
+    turn_checks: *from_two_month_order
+    tool_check: {tool: judge_now, args: {lead_months: 1}, fields: [decision.now, scenarios.0.window_index], check_action: true}
+
+  - id: R72
+    type: 두 달 발주 판정 뒤 발주시차 변경
+    turns: [*order_question, "발주시차를 석 달로 바꾸면요?"]
+    turn_checks: *from_two_month_order
+    tool_check: *three_month_order_rows
+
+  - id: R73
+    type: 두 달 발주 판정 뒤 발주시차 변경
+    turns: [*order_question, "발주시차를 3개월로 바꾸면?"]
+    turn_checks: *from_two_month_order
+    tool_check: *three_month_order_rows
+
+  - id: R74
+    type: 두 달 발주 판정 뒤 발주시차 변경
+    turns: [*order_question, "발주시차가 3개월이면 어떻게 되나요?"]
+    turn_checks: *from_two_month_order
+    tool_check: *three_month_order_rows
+
+  - id: R75
+    type: 두 달 발주 판정 뒤 발주시차 변경
+    turns: [*order_question, "시차를 세 달로 늘리면?"]
+    turn_checks: *from_two_month_order
+    tool_check: *three_month_order_rows
+
+  - id: R76
+    type: 두 달 발주 판정 뒤 판정 이유
+    turns: [*order_question, "왜 유지가 아닌가요?"]
+    turn_checks: *from_two_month_order
+    tool_check: &judgment_reason {tool: judge_now, args: {lead_months: 2}, fields: [decision.now], explain_judgment: true}
+
+  - id: R77
+    type: 두 달 발주 판정 뒤 판정 이유
+    turns: [*order_question, "왜 앞당김인가요?"]
+    turn_checks: *from_two_month_order
+    tool_check: *judgment_reason
+
+  - id: R78
+    type: 두 달 발주 판정 뒤 판정 이유
+    turns: [*order_question, "그 판단의 이유는 무엇인가요?"]
+    turn_checks: *from_two_month_order
+    tool_check: *judgment_reason
+
+  - id: R79
+    type: 두 달 발주 판정 뒤 판정 이유
+    turns: [*order_question, "왜 지금 발주를 앞당겨야 하나요?"]
+    turn_checks: *from_two_month_order
+    tool_check: *judgment_reason
+
+  - id: R80
+    type: 두 달 발주 판정 뒤 판정 이유
+    turns: [*order_question, "그렇게 판정한 이유가 뭔가요?"]
+    turn_checks: *from_two_month_order
+    tool_check: *judgment_reason
+
+  - id: R81
+    type: 두 달 발주 판정 뒤 판정의 과거 재생
+    turns: [*order_question, "이 판정을 얼마나 믿을 수 있나요?"]
+    turn_checks: *from_two_month_order
+    tool_check: &confidence_replay {tool: judge_replay, required_args: {lead_months: 2}}
+
+  - id: R82
+    type: 두 달 발주 판정 뒤 판정의 과거 재생
+    turns: [*order_question, "이 판정은 정확한가요?"]
+    turn_checks: *from_two_month_order
+    tool_check: *confidence_replay
+
+  - id: R83
+    type: 두 달 발주 판정 뒤 판정의 과거 재생
+    turns: [*order_question, "이 판정이 과거에도 맞았나요?"]
+    turn_checks: *from_two_month_order
+    tool_check: *confidence_replay
+
+  - id: R84
+    type: 두 달 발주 판정 뒤 판정의 과거 재생
+    turns: [*order_question, "지난번에도 발주 판단이 맞았나요?"]
+    turn_checks: *from_two_month_order
+    tool_check: *confidence_replay
+
+  - id: R85
+    type: 두 달 발주 판정 뒤 판정의 과거 재생
+    turns: [*order_question, "이 판단의 신뢰도는 어느 정도인가요?"]
+    turn_checks: *from_two_month_order
+    tool_check: *confidence_replay

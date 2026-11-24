@@ -369,3 +369,232 @@ for changes in ([], [{"param": "domestic_share_up", "op": "set", "value": 0.10}]
 ```
 
 </details>
+
+## 판정이 바뀌는 조건
+
+2026년 9월 실적으로 본 2026년 11월 발주다. 아래 표는 조건별로 `judge_now`를 한 번씩 호출해 해당 응답에 든 기간·지수·판정을 옮겼다. 평균지수는 대상 석 달의 월별 생산지수를 단순평균한 도구 값이며 표는 소수 둘째 자리, 앱은 첫째 자리로 표시한다. 평년은 2021~2024년 동월 평균이다.
+
+**가. 실제 발주시차에 따라 어느 달의 생산을 준비하는가** (판정 폭 10%)
+
+| 발주시차 | 대상 생산 기간 | 평균지수 | 11월 발주 판정 |
+|---|---|---|---|
+| 0개월 | 2026-11~2027-01 | 111.40 | 네 경로 모두 앞당김 |
+| 1개월 | 2026-12~2027-02 | 111.87 | 네 경로 모두 앞당김 |
+| 2개월 | 2027-01~2027-03 | 112.71 | 네 경로 모두 앞당김 |
+| 3개월 | 2027-02~2027-04 | A·C 108.89 / B 106.86 / D 108.02 | 네 경로 모두 유지 |
+| 4개월 | — | — | `ScenarioError: 'lead_months' 값 4이(가) 허용 범위 0~3 밖입니다` |
+
+**나. 같은 전망에서 구매 담당자가 판정 폭을 바꾸면** (발주시차 2개월, 2027년 1~3월 생산)
+
+| 판정 폭 | 축소 기준선(이하) | 앞당김 기준선(이상) | 평균지수 | 네 경로의 판정 |
+|---|---:|---:|---:|---|
+| 8% | 92 | 108 | 112.71 | 앞당김 |
+| 10% | 90 | 110 | 112.71 | 앞당김 |
+| 12% | 88 | 112 | 112.71 | 앞당김 |
+| 13% | 87 | 113 | 112.71 | 유지 |
+| 15% | 85 | 115 | 112.71 | 유지 |
+
+**다. 관측한 비율이 남은 선구매 기간에 달라진다면** (발주시차 2개월, 판정 폭 10%, 한 번에 한 가정만 변경)
+
+| 늘어난 제조사 판매 중 일본 내 생산 몫 | 평년 대비 제조사 판매 초과율 | 2027년 1~3월 평균지수 | 네 경로의 판정 |
+|---|---|---:|---|
+| 14.5% (관측) | 43% (관측) | 112.71 | 앞당김 |
+| 12% | 43% | 110.51 | 앞당김 |
+| 10% | 43% | 108.76 | 유지 |
+| 8% | 43% | 107.01 | 유지 |
+| 14.5% | 30% | 108.86 | 유지 |
+| 14.5% | 20% | 105.91 | 유지 |
+
+**라. 어느 발주월부터 줄이는가** (발주시차 2개월, 판정 폭 10%, 관측 비율 적용)
+
+| 시나리오 | 첫 축소 발주월 | 검사한 마지막 발주월 |
+|---|---|---|
+| A 수요 유지 (반동 없음) | 검사 기간 중 없음 | 2027-11 |
+| B 4월부터 빠른 반동 | 2027-03 | 2027-11 |
+| C 여름 뒤 긴 반동 | 검사 기간 중 없음 | 2027-11 |
+| D 작은 선구매, 빠른 반동 | 검사 기간 중 없음 | 2027-11 |
+
+**발표자 문안.** “두 달 시차로 보는 내년 1~3월 지수는 112.71입니다. 폭 10%의 기준선 110을 넘어 앞당기지만, 폭을 13%로 넓히거나 실제 시차가 석 달이면 네 경로 모두 유지입니다. 늘어난 판매 중 일본 내 생산 몫 14.5%는 2025년 9월부터 2026년 9월까지, 판매 초과율 43%는 최근 석 달의 실적으로 좁혔습니다. 두 달 시차·폭 10%에서도 생산 몫을 10%로 낮추거나 판매 초과율을 30%로 낮추면 유지입니다. 구매 담당자는 실제 발주시차를 입력하고 재고비·결품비로 폭을 정합니다. 앞으로 두 관측 비율이 이어지는지, 반동이 언제 시작되는지는 새 실적으로 확인합니다.”
+
+**재현 명령** (저장소 루트). 첫 명령은 네 표에 사용한 도구 응답을, 둘째는 전망 경로에서 독립 계산한 D-11 대조 결과를 출력한다.
+
+```sh
+sed -n '/^# S1 조건표 시작$/,/^# S1 조건표 끝$/p' data/sense27/docs/digest_r1_eng.md |
+  PYTHONPATH=data/sense27/src .venv/bin/python -B -
+sed -n '/^# S1 D11 대조 시작$/,/^# S1 D11 대조 끝$/p' data/sense27/docs/digest_r1_eng.md |
+  PYTHONPATH=data/sense27/src .venv/bin/python -B -
+```
+
+<details><summary>표에 사용한 도구 호출과 표시 자릿수</summary>
+
+```python
+# S1 조건표 시작
+from sense27 import tools
+
+def query(lead=2, band=10, **assumptions):
+    changes = [{"param": key, "op": "set", "value": val}
+               for key, val in {"band_pct": band, **assumptions}.items()]
+    return tools.dispatch("judge_now", dict(as_of="2026-09", lead_months=lead, changes=changes))
+
+def show(label, result, keys):
+    if "error" in result:
+        print(label, result["error"])
+        return
+    print(label, result["order_month"], result["decision"]["now"])
+    for row in result["scenarios"]:
+        print(row["id"], *(f"{row[k]:.2f}" if k == "window_index" else row[k] for k in keys))
+
+window = ("window_start", "window_end", "window_index", "action_now")
+for lead in (0, 1, 2, 3, 4):
+    show(f"시차 {lead}", query(lead=lead), window)
+for band in (8, 10, 12, 13, 15):
+    show(f"폭 {band}", query(band=band), ("reduce_threshold", "advance_threshold", "window_index", "action_now"))
+for change in ({}, {"domestic_share_up": 0.12}, {"domestic_share_up": 0.10},
+               {"domestic_share_up": 0.08}, {"remaining_excess_rate": 0.30}, {"remaining_excess_rate": 0.20}):
+    result = query(**change)
+    if not change:
+        obs = result["observed"]["excess"]
+        print("관측 생산 몫·판매 초과율", obs["domestic_share"], obs["sales_excess_rate_last3"])
+    show(change, result, window)
+show("축소 검사", query(), ("reduce_order_from", "reduce_checked_until", "path_end"))
+# S1 조건표 끝
+```
+
+</details>
+
+<details><summary>D-11 독립 대조 방법과 실행 코드</summary>
+
+재생 가능한 2024년 3월~2026년 9월의 31개 실적월과 `as_of`를 생략한 최신 호출을 대조했다. 2,304개 조합 중 4개월 시차 384건은 명세대로 거절됐다. 나머지 1,920건의 네 경로 7,680행(수치 2,688행, 세 필드 모두 `None` 4,992행)에서 불일치는 0건이었다. 별도로 경로 끝 28행, 선구매 시작 전 두 비율을 모두 지정한 4행도 대조했다. 수입 3개월 신호가 쌓이기 전인 최초 38개 실적월에는 재생 시작월을 안내하는 오류가 나왔다.
+
+기대 구간은 생산 실적월에 공표 시차와 발주시차를 더하고 달력상 연속된 석 달을 직접 골랐다. 두 관측 비율은 원자료로 다시 구해 허용 범위를 적용했다. 기대 지수는 그 조건의 `forecast.path`에서 대상 석 달의 지수를 찾아 단순평균했다. 실제값은 `judge_now`의 각 행에 있는 `window_start`, `window_end`, `window_index`를 읽었다. 인덱스 허용 절대오차는 1e-12다.
+
+`judge_now`는 호출 하나의 `changes`를 네 경로에 공통 적용한다. B 전용 변경은 메모리에서 시나리오 설정 사본의 B 반동 시작을 7월, 반납 기간을 18개월로 바꿔 검사한다. 실제 자료에서는 생산 경로가 충분히 길므로, 경로 끝 검사는 메모리에서 계산 종료월만 앞당겨 대상 석 달이 정확히 남는 경우와 모자란 경우를 비교한다.
+
+```python
+# S1 D11 대조 시작
+from collections import Counter
+from contextlib import nullcontext
+from copy import deepcopy
+from math import isclose
+from statistics import fmean
+from unittest.mock import patch
+from sense27 import baseline, forecast, scenarios, series, tools
+
+doc = scenarios.load()
+ids = [s["id"] for s in doc["scenarios"]]
+prod, sales = series.meti("production"), series.meti("sales")
+months = sorted(prod.keys() & sales.keys())
+first_replay = sorted(series.imports("World"))[2]
+dates = [m for m in months if m >= first_replay]
+start = series.parse_ym(doc["window"]["prebuy_start"])
+normal_p, normal_s = baseline.monthly("production"), baseline.monthly("sales")
+lag = series.PUBLICATION_LAG["production"]
+counts = Counter()
+lead_error = "ScenarioError: 'lead_months' 값 4이(가) 허용 범위 0~3 밖입니다"
+fields = ("window_start", "window_end", "window_index")
+
+def edit(param, value):
+    return {"param": param, "op": "set", "value": value}
+
+def observed_conditions(cut):
+    history = [m for m in months if start <= m <= cut]
+    if not history:
+        return None
+    excess_sales = sum(sales[m] - normal_s[m[1]] for m in history)
+    if excess_sales <= 0:
+        return None
+    share = sum(prod[m] - normal_p[m[1]] for m in history) / excess_sales
+    rate = fmean(sales[m] / normal_s[m[1]] - 1 for m in history[-3:])
+    edits = []
+    for name, value in (("domestic_share_up", share), ("remaining_excess_rate", rate)):
+        low, high = doc["parameters"][name]["range"]
+        edits.append(edit(name, min(high, max(low, round(value, 3)))))
+    return edits
+
+def expected(path, order, lead):
+    if path is not None and lead is not None:
+        dates = [series.ym(series.shift(order, lead + i)) for i in range(3)]
+        index = dict(zip(path["months"], path["index"], strict=True))
+        if all(m in index for m in dates):
+            return dates[0], dates[-1], fmean(index[m] for m in dates)
+    return None, None, None
+
+def check(row, wanted, case):
+    actual = tuple(row[k] for k in fields)
+    equal = actual == wanted if wanted[2] is None else (
+        actual[:2] == wanted[:2] and actual[2] is not None
+        and isclose(actual[2], wanted[2], abs_tol=1e-12, rel_tol=0))
+    assert equal, (case, row["id"], actual, wanted)
+
+for m in months:
+    if m < first_replay:
+        err = tools.dispatch("judge_now", {"as_of": series.ym(m), "lead_months": 2})
+        assert "첫 실적월은 " + series.ym(first_replay) in err["error"], (m, err)
+        counts["재생 전 실적월 거절"] += 1
+
+# judge_now의 changes는 전 경로 공통이다. B 전용 변경은 시나리오 설정 사본에만 넣는다.
+late = [edit("rebound_start", "2027-07"), edit("payback_months", 18)]
+b_id = "B_fast_from_april"
+b_doc = deepcopy(doc)
+next(s for s in b_doc["scenarios"] if s["id"] == b_id)["params"].update({c["param"]: c["value"] for c in late})
+profiles = [("기본", []), ("생산 몫", [edit("domestic_share_up", 0.10)]),
+            ("초과율", [edit("remaining_excess_rate", 0.30)]), ("B 전용", [])]
+for as_of in [series.ym(m) for m in dates] + [None]:
+    cut = months[-1] if as_of is None else series.parse_ym(as_of)
+    order = series.shift(cut, lag)
+    obs = observed_conditions(cut)
+    for name, common in profiles:
+        paths = {sid: None if obs is None else forecast.path(
+            sid, obs + common + (late if name == "B 전용" and sid == b_id else []), as_of)
+            for sid in ids}
+        with patch.object(scenarios, "load", return_value=b_doc) if name == "B 전용" else nullcontext():
+            for band in (8, 10, 15):
+                for lead in (None, 0, 1, 2, 3, 4):
+                    case = (as_of, name, band, lead)
+                    counts["격자 호출"] += 1
+                    changes = common + [edit("band_pct", band)]
+                    if lead == 4:
+                        r = tools.dispatch("judge_now", dict(as_of=as_of, lead_months=lead, changes=changes))
+                        assert r["error"] == lead_error, (case, r)
+                        counts["4개월 거절"] += 1
+                        continue
+                    result = tools.judge_now(lead, as_of, changes)
+                    assert result["order_month"] == series.ym(order), case
+                    assert [r["id"] for r in result["scenarios"]] == ids, case
+                    for row in result["scenarios"]:
+                        want = expected(paths[row["id"]], order, lead)
+                        check(row, want, case)
+                        counts["격자 None행" if want[2] is None else "격자 수치행"] += 1
+
+# 실제 입력 범위에서 닿지 않는 경로 끝은 계산 종료월만 메모리에서 옮겨 재현한다.
+cut = dates[-1]
+lead = 2
+order = series.shift(cut, lag)
+first_target = series.shift(order, lead)
+for remaining in (-3, -2, -1, 0, 1, 2, 3):
+    end = series.ym(series.shift(first_target, remaining - 1))
+    short = deepcopy(doc)
+    short["target"]["compute_until"] = end
+    with patch.object(scenarios, "load", return_value=short):
+        result = tools.judge_now(lead, series.ym(cut))
+        for row in result["scenarios"]:
+            path = forecast.path(row["id"], observed_conditions(cut), series.ym(cut))
+            want = expected(path, order, lead)
+            assert (want[2] is None) == (remaining < 3)
+            check(row, want, ("경로 끝", end))
+            counts["끝경계 None행" if remaining < 3 else "끝경계 수치행"] += 1
+
+# 누락된 두 비율을 전부 사용자가 지정하면 독립 계산이 가능한지도 확인한다.
+prior = series.shift(start, -1)
+order = series.shift(prior, lag)
+fixed = [edit("domestic_share_up", 0.10), edit("remaining_excess_rate", 0.30)]
+result = tools.judge_now(2, series.ym(prior), fixed)
+for row in result["scenarios"]:
+    path = forecast.path(row["id"], fixed, series.ym(prior))
+    check(row, expected(path, order, 2), ("관측 전 두 값 지정", prior))
+    counts["관측 전 두 값 지정 수치행"] += 1
+print(series.ym(dates[0]), series.ym(dates[-1]), len(dates), dict(counts))
+# S1 D11 대조 끝
+```
+
+</details>

@@ -1,4 +1,4 @@
-month,item,unit,production,manufacturer_sales,source_url,printed_page,table
-2019-09,セパレート形 室内ユニット(4.0kW以下),台,152607,433440,https://www.meti.go.jp/statistics/tyo/seidou/result/gaiyo/resourceData/03_kikai/nenpo/h2dcd2019k.pdf,145,(13)
-2019-10,セパレート形 室内ユニット(4.0kW以下),台,179433,245543,https://www.meti.go.jp/statistics/tyo/seidou/result/gaiyo/resourceData/03_kikai/nenpo/h2dcd2019k.pdf,145,(13)
-2019-11,セパレート形 室内ユニット(4.0kW以下),台,196405,285917,https://www.meti.go.jp/statistics/tyo/seidou/result/gaiyo/resourceData/03_kikai/nenpo/h2dcd2019k.pdf,145,(13)
+month,item,unit,production,manufacturer_sales,source_url,printed_page,table,opening_inventory,receipts,other_shipments,closing_inventory
+2019-09,セパレート形 室内ユニット(4.0kW以下),台,152607,433440,https://www.meti.go.jp/statistics/tyo/seidou/result/gaiyo/resourceData/03_kikai/nenpo/h2dcd2019k.pdf,145,(13),750934,85528,4428,551201
+2019-10,セパレート形 室内ユニット(4.0kW以下),台,179433,245543,https://www.meti.go.jp/statistics/tyo/seidou/result/gaiyo/resourceData/03_kikai/nenpo/h2dcd2019k.pdf,145,(13),551201,59041,3215,540917
+2019-11,セパレート形 室内ユニット(4.0kW以下),台,196405,285917,https://www.meti.go.jp/statistics/tyo/seidou/result/gaiyo/resourceData/03_kikai/nenpo/h2dcd2019k.pdf,145,(13),540917,96421,2429,545397

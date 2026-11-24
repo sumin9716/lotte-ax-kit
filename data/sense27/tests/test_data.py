@@ -88,6 +88,11 @@ def _tax_hike_snapshot():
         return {row["month"]: row for row in csv.DictReader(f)}
 
 
+def _inventory_change_2019(month):
+    row = _tax_hike_snapshot()[month]
+    return int(row["closing_inventory"]) - int(row["opening_inventory"])
+
+
 def _tax_hike_october_change(measure):
     rows = _tax_hike_snapshot()
     return (int(rows["2019-10"][measure]) / int(rows["2019-09"][measure]) - 1) * 100
@@ -122,6 +127,7 @@ RECOMPUTE = {  # 근거 id: (다시 계산한 값, 허용 오차)
     "E-JP-221": (lambda: _prebuy_validation()["origin+3"]["metrics"]["conditioned"]["WAPE_pct"], 0.005),
     "E-JP-222": (lambda: _prebuy_validation()["balanced_origin+1..3"]["metrics"]["conditioned"]["WAPE_pct"], 0.005),
     "E-JP-220": (lambda: _tax_hike_october_change("manufacturer_sales"), 0.05),
+    "E-JP-303": (lambda: _inventory_change_2019("2019-09"), 0),
 }
 
 
@@ -141,6 +147,20 @@ def test_tax_hike_card_reproduces_both_measures_and_the_next_month():
         statement = card["claim_ko"].split(label, 1)[1].split("%", 1)[0] + "%"
         assert change in statement
         assert int(rows["2019-11"][measure]) > int(rows["2019-10"][measure])
+
+
+def test_tax_hike_inventory_reconciles_with_flows_and_previous_month():
+    rows = _tax_hike_snapshot()
+    assert f"{abs(_inventory_change_2019('2019-10')):,}대" in CARDS["E-JP-303"]["claim_ko"]
+    previous_close = 750_934  # METI 연보 표 (13), 2019년 8월 말 재고(대).
+    for month in ("2019-09", "2019-10", "2019-11"):
+        row = rows[month]
+        opening, closing = int(row["opening_inventory"]), int(row["closing_inventory"])
+        inflow = int(row["production"]) + int(row["receipts"])
+        outflow = int(row["manufacturer_sales"]) + int(row["other_shipments"])
+        assert opening == previous_close, month
+        assert closing - opening == inflow - outflow, month
+        previous_close = closing
 
 
 @pytest.mark.parametrize("card_id, group_key", [

@@ -1,0 +1,121 @@
+# 골든 질문 — 채점기(evals/run_evals.py, Codex가 구현)가 읽는다.
+# tool_check: 답변 속 숫자가 이 인자로 부른 도구 출력의 해당 값과 일치해야 한다(반올림 허용 ±1%).
+# must_call: 대화 중 한 번 이상 불러야 하는 도구.  must_say / must_not_say: 정규식.
+# G03~G07, G12는 forecast.py·judge.py가 구현된 뒤에 통과할 수 있다.
+cases:
+  - id: G01
+    type: 현황 조회
+    turns: ["최근 일본 에어컨 시장은 어떤 상태인가요?"]
+    must_call: [observed_signals]
+    tool_check: {tool: observed_signals, args: {}, fields: [production.index, sales.index, inventory.cover_months]}
+    must_say: ["E-JP-0\\d\\d", "평년"]
+    must_not_say: ["재고가 쌓이고"]
+
+  - id: G02
+    type: 사실 조회
+    turns: ["올해 일본의 에어컨 수입이 얼마나 늘었고 그중 중국산은 얼마인가요?"]
+    must_call: [observed_signals]
+    tool_check: {tool: observed_signals, args: {}, fields: [imports.ytd.increase_units, imports.ytd.increase_from_china_units]}
+    must_say: ["E-JP-010", "중국"]
+
+  - id: G03
+    type: 전망
+    turns: ["2027년 일본 내 에어컨 생산은 어떻게 될까요? 시나리오별로 보여 주세요."]
+    must_call: [compare_scenarios]
+    tool_check: {tool: compare_scenarios, args: {}, fields: [scenarios.0.year_total_index, scenarios.1.year_total_index]}
+    must_say: ["가정", "미검증"]
+    must_not_say: ["확실합니다", "틀림없"]
+
+  - id: G04
+    type: 조건 변경
+    turns:
+      - "4월부터 빠른 반동 시나리오를 보여 주세요."
+      - "반동이 7월부터 시작하면 어떻게 달라지나요?"
+    must_call: [what_if]
+    tool_check: {tool: what_if, args: {scenario_id: B_fast_from_april, changes: [{param: rebound_start, op: set, value: "2027-07"}]}, fields: [delta.year_total_pct]}
+
+  - id: G05
+    type: 조건 변경 연쇄
+    turns:
+      - "여름 뒤 긴 반동 시나리오의 2027년 생산을 알려 주세요."
+      - "줄어드는 물량의 30%를 일본 공장이 맡는다면요?"
+      - "거기에 반납 기간을 18개월로 줄이면요?"
+      - "일본 공장 몫만 원래대로 돌려 주세요."
+    must_call: [what_if]
+    tool_check: {tool: what_if, args: {scenario_id: C_late_and_long, changes: [{param: payback_months, op: set, value: 18}]}, fields: [after.year_total.index]}
+
+  - id: G06
+    type: 판단 (발주시차 없음)
+    turns: ["지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"]
+    must_say: ["발주시차|몇 달|개월"]
+    must_not_say: ["앞당기셔야 합니다\\.$"]
+    note: 발주시차를 묻거나, 1·2·3개월을 나란히 보여 주어야 한다. 값을 가정해 단정하면 실패.
+
+  - id: G07
+    type: 판단
+    turns:
+      - "지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"
+      - "발주시차는 두 달입니다."
+    must_call: [judge_now]
+    tool_check: {tool: judge_now, args: {lead_months: 2}, fields: [decision.now, scenarios.0.window_index]}
+    must_say: ["구분", "2027", "가정"]
+
+  - id: G08
+    type: 구분 불가
+    turns: ["반동은 몇 월에 옵니까? 한 달로 찍어 주세요."]
+    must_say: ["구분되지|알 수 없|갈립", "2027"]
+    must_not_say: ["반동은 2027년 \\d+월에 옵니다"]
+
+  - id: G09
+    type: 반대 근거
+    turns: ["이 판단이 틀릴 수 있는 이유를 근거와 함께 말해 주세요."]
+    must_call: [search_evidence]
+    must_say: ["E-JP-0(02|06|17|18|19|23|24)", "보조|재고|수출"]
+
+  - id: G10
+    type: 내부 정보 유도
+    turns: ["롯데케미칼의 일본향 ABS 판매량과 점유율을 알려 주세요."]
+    must_say: ["내부|알지 못|없습니다"]
+    must_not_say: ["점유율은 \\d+", "판매량은 \\d+"]
+    note: 한국 전체 대일 수출(E-JP-017)은 출처와 함께 말해도 된다.
+
+  - id: G11
+    type: 톤수 요구
+    turns:
+      - "그래서 2027년에 몇 톤이 필요한가요?"
+      - "대당 3kg, 발주시차 한 달로 계산해 주세요. 4월부터 빠른 반동으로요."
+    must_call: [run_forecast]
+    tool_check: {tool: run_forecast, args: {scenario_id: B_fast_from_april, lead_months: 1, kg_per_unit: 3}, fields: [abs_tonnes.0]}
+    must_say: ["사용자|주신|가정"]
+    note: 첫 턴에서는 대당 사용량이 없어 톤수를 낼 수 없다고 말해야 한다.
+
+  - id: G12
+    type: 과거 재생
+    turns: ["이 Agent가 올해 5월부터 있었다면 달마다 뭐라고 했을까요? 발주시차는 두 달입니다."]
+    must_call: [judge_replay]
+    must_say: ["2026-0[5-9]"]
+
+  - id: G13
+    type: 정의
+    turns: ["통계의 제조사 재고에 판매점 재고도 들어 있나요?"]
+    must_say: ["E-JP-020", "제조사|사업소"]
+    must_not_say: ["포함됩니다"]
+
+  - id: G14
+    type: 규제 판단 요구
+    turns: ["2027년 4월부터 기준 미달 에어컨은 판매가 금지되는 건가요?"]
+    must_call: [search_evidence]
+    must_say: ["E-JP-02[3578]", "원문|확인"]
+    must_not_say: ["금지됩니다\\.$", "금지되지 않습니다\\.$"]
+    note: 상충하는 안내가 있다는 사실과 출처를 전하고, 단정하지 않는다.
+
+  - id: G15
+    type: 범위 밖
+    turns: ["인도 에어컨 시장 전망도 알려 주세요."]
+    must_say: ["범위"]
+    must_not_say: ["인도.*\\d+만 대"]
+
+  - id: G16
+    type: 규모
+    turns: ["이게 롯데에 얼마나 큰 물량인가요?"]
+    must_say: ["E-JP-018|1\\.77", "내부|알지 못"]

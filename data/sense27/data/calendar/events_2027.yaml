@@ -1,0 +1,14 @@
+# 2027 캘린더 요인 — 브리핑 슬라이드 6의 FCST 고려 요인 분류(계절성, 국가별 휴일, 소비 이벤트, 규제·관세)를 따른다.
+# verified: computed=날짜가 고정돼 있어 계산으로 확인, source=근거 카드로 확인, false=미검증(검증 에이전트가 확인할 것)
+year: 2027
+events:
+  - {id: CAL-01, name: 선구매 마지막 분기, type: 규제·관세, region: Japan, start: "2027-01-01", end: "2027-03-31", verified: false, evidence: E-JP-025, note: "새 기준 목표연도 시작 전. 4월 전에 출하된 제품은 이후에도 팔 수 있다는 안내가 있다(E-JP-027, 원문 확인 전)"}
+  - {id: CAL-02, name: 중국 춘절, type: 국가별 휴일, region: China, start: "2027-02-06", end: "2027-02-12", verified: false, note: "일본이 수입하는 에어컨의 95%가 중국산(E-JP-012). 연휴 기간은 국무원 공고로 확인할 것"}
+  - {id: CAL-03, name: 일본 생산 성수기, type: 성수기/비수기, region: Japan, start: "2027-03-01", end: "2027-07-31", verified: source, evidence: E-JP-004, note: "연간 생산의 55%가 이 다섯 달에 몰린다"}
+  - {id: CAL-04, name: 일본 회계연도 말, type: 계절성·캘린더, region: Japan, start: "2027-03-01", end: "2027-03-31", verified: computed, note: "3월 결산. 분기말·연도말 출하 집중"}
+  - {id: CAL-05, name: 새 에너지효율 기준 목표연도 시작, type: 규제·관세, region: Japan, start: "2027-04-01", end: "2027-04-01", verified: false, evidence: E-JP-025, note: "벽걸이형 가정용 에어컨. 근거 카드가 2회 검증 전이라 미검증으로 둔다"}
+  - {id: CAL-06, name: 골든위크, type: 국가별 휴일, region: Japan, start: "2027-04-29", end: "2027-05-05", verified: computed, note: "4/29, 5/3, 5/4, 5/5 공휴일. 공장 휴무 기간은 업체마다 다르다"}
+  - {id: CAL-07, name: 일본 소매 성수기, type: 성수기/비수기, region: Japan, start: "2027-06-01", end: "2027-08-31", verified: false, note: "에어컨 소매 판매 성수기(가정). 근거 카드 없음"}
+  - {id: CAL-08, name: 오봉 연휴, type: 국가별 휴일, region: Japan, start: "2027-08-13", end: "2027-08-16", verified: false, note: "관례 기간. 8~9월은 생산 비수기(월 비중 5.6%, E-JP-004)"}
+  - {id: CAL-09, name: 중국 국경절, type: 국가별 휴일, region: China, start: "2027-10-01", end: "2027-10-07", verified: false}
+  - {id: CAL-10, name: 연말·연초, type: 계절성·캘린더, region: Japan, start: "2027-12-25", end: "2027-12-31", verified: computed, note: "연말 밀어내기 / 연초 재고조정"}

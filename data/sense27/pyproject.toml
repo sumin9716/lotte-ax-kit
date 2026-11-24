@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sense27"
+version = "0.2.0"
+description = "2027 일본 에어컨 선구매·반동과 ABS 공급 준비 판단 Agent (LOTTE AX Challenge 2026 본선)"
+requires-python = ">=3.9"
+dependencies = ["pyyaml>=6.0", "jsonschema>=4.20"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+sense27 = "sense27.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# 모듈은 저장소의 data/ 폴더를 소스 위치 기준으로 찾는다. 반드시 편집 가능 설치(pip install -e .)로 쓴다.
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = ["contract: 구현 합격 기준(① 전망 엔진, ② 판정 도구). make accept로 실행"]

@@ -1,0 +1,139 @@
+"""수집해 둔 공개 통계(data/series/*.csv) 읽기. 조회만 한다. 가정이 들어가는 계산은 여기 두지 않는다.
+
+월 키는 (연, 월) 튜플, 도구로 내보낼 때는 "YYYY-MM" 문자열을 쓴다.
+"""
+from __future__ import annotations
+
+import csv
+from functools import lru_cache
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SERIES_DIR = ROOT / "data" / "series"
+
+ITEM_RAC = "0113"  # METI 품목: 세퍼레이트 실내기 4.0kW 이하 = 가정용 에어컨의 근사
+MEASURES = {"production": "生産数量", "sales": "販売数量", "inventory": "月末在庫数量", "receipts": "受入数量"}
+
+# 도구(lookup_series)가 내보내는 시계열: 이름 → (설명, 단위, 출처 근거 카드, 범위 주의)
+CATALOG = {
+    "jp_production": ("일본 내 에어컨 생산(실내기 4.0kW 이하)", "대", "E-JP-003", "경제산업성 생산동태통계. 가정용의 근사"),
+    "jp_sales": ("일본 제조사 판매(실내기 4.0kW 이하, 수입 受入분 포함)", "대", "E-JP-003", "공업회 출하보다 범위가 좁다"),
+    "jp_inventory": ("일본 제조사 월말 재고(실내기 4.0kW 이하)", "대", "E-JP-020", "조사 사업소와 계약 창고 보유분. 유통·소매 재고 아님"),
+    "jp_receipts": ("일본 제조사 受入(수입·타사 구매·사내 이동·반품)", "대", "E-JP-020", "수입만 따로 떼어 볼 수 없다"),
+    "jp_imports": ("일본의 에어컨 수입(HS 841510), 원산지별", "대", "E-JP-010", "partner로 원산지 지정(기본 World)"),
+    "kr_abs_exports": ("한국의 ABS(HS 390330) 수출, 상대국별", "kg", "E-JP-017", "국가 합계. 롯데 물량·에어컨용 물량은 구분되지 않는다"),
+}
+
+
+def ym(key: tuple[int, int]) -> str:
+    return f"{key[0]}-{key[1]:02d}"
+
+
+def parse_ym(text: str) -> tuple[int, int]:
+    y, m = str(text).split("-")[:2]
+    y, m = int(y), int(m)
+    if not 1 <= m <= 12:
+        raise ValueError(f"월 형식 오류: {text} (YYYY-MM)")
+    return y, m
+
+
+def shift(key: tuple[int, int], n: int) -> tuple[int, int]:
+    """key에서 n개월 뒤(음수면 앞)."""
+    t = key[0] * 12 + key[1] - 1 + n
+    return t // 12, t % 12 + 1
+
+
+def month_range(start: tuple[int, int], end: tuple[int, int]) -> list[tuple[int, int]]:
+    out, k = [], start
+    while k <= end:
+        out.append(k)
+        k = shift(k, 1)
+    return out
+
+
+@lru_cache(maxsize=None)
+def _rows(name: str) -> tuple[dict, ...]:
+    with (SERIES_DIR / name).open(encoding="utf-8-sig", newline="") as f:
+        return tuple(csv.DictReader(f))
+
+
+def _cut(data: dict, as_of: tuple[int, int] | None) -> dict:
+    return data if as_of is None else {k: v for k, v in data.items() if k <= as_of}
+
+
+def meti(measure: str = "production", item: str = ITEM_RAC, as_of: tuple[int, int] | None = None) -> dict:
+    """METI 생산동태통계 월별 값. measure: production | sales | inventory | receipts."""
+    name = MEASURES.get(measure, measure)
+    out = {}
+    for r in _rows("japan_ac_production_monthly_meti.csv"):
+        if r["item_code"] == item and r["measure"] == name:
+            out[parse_ym(r["period"])] = float(r["value"])
+    if not out:
+        raise ValueError(f"METI 시계열 없음: measure={measure}, item={item}")
+    return _cut(out, as_of)
+
+
+def imports(partner: str = "World", as_of: tuple[int, int] | None = None) -> dict:
+    """일본의 에어컨(HS 841510) 수입 수량(대), 원산지별 월별."""
+    out = {}
+    for r in _rows("jp_ac_imports_monthly_by_origin_comtrade.csv"):
+        if r["partner"] == partner:
+            out[parse_ym(r["month"])] = float(r["qty"] or 0)
+    if not out:
+        raise ValueError(f"수입 시계열에 없는 원산지: {partner}")
+    return _cut(out, as_of)
+
+
+def imports_annual() -> dict:
+    """{연도: {원산지: 수량(대)}}"""
+    out: dict = {}
+    for r in _rows("jp_ac_imports_annual_by_origin_comtrade.csv"):
+        out.setdefault(int(r["year"]), {})[r["partner"]] = float(r["qty"] or 0)
+    return out
+
+
+def kr_abs_exports(partner: str = "Japan", as_of: tuple[int, int] | None = None) -> dict:
+    """한국의 ABS(HS 390330) 수출 중량(kg), 상대국별 월별."""
+    out: dict = {}
+    for r in _rows("kr_abs_exports_monthly_by_partner_comtrade.csv"):
+        if r["partner"] == partner:
+            k = parse_ym(r["month"])
+            out[k] = out.get(k, 0.0) + float(r["net_weight_kg"] or 0)
+    if not out:
+        raise ValueError(f"수출 시계열에 없는 상대국: {partner}")
+    return _cut(out, as_of)
+
+
+def shipments_fy() -> list[dict]:
+    """일본냉동공조공업회 회계연도별 가정용 에어컨 국내 출하."""
+    return [{"fiscal_year": int(r["fiscal_year"]), "units": int(r["units"]), "status": r["status"]}
+            for r in _rows("japan_rac_shipments_fy_jraia.csv")]
+
+
+def shipments_latest() -> list[dict]:
+    """일본전기공업회 최신 월·누계(천 대, 전년비 %). 월별 과거 시계열은 공개되지 않는다."""
+    return [{"period": r["period"], "units_thousand": float(r["units_thousand"]), "yoy_ratio_pct": float(r["yoy_pct"])}
+            for r in _rows("japan_rac_shipments_latest_jema.csv")]
+
+
+def lookup(series: str, start: str | None = None, end: str | None = None, partner: str | None = None) -> dict:
+    """도구용 조회. 값과 전년 동월 대비를 함께 준다."""
+    if series not in CATALOG:
+        raise ValueError(f"알 수 없는 시계열 '{series}'. 사용 가능: {', '.join(CATALOG)}")
+    label, unit, source, caution = CATALOG[series]
+    if series == "jp_imports":
+        data = imports(partner or "World")
+    elif series == "kr_abs_exports":
+        data = kr_abs_exports(partner or "Japan")
+    else:
+        data = meti(series[3:])
+    lo = parse_ym(start) if start else min(data)
+    hi = parse_ym(end) if end else max(data)
+    rows = []
+    for k in sorted(data):
+        if lo <= k <= hi:
+            prev = data.get(shift(k, -12))
+            rows.append({"month": ym(k), "value": data[k],
+                         "yoy_pct": round(data[k] / prev * 100 - 100, 1) if prev else None})
+    return {"series": series, "label": label, "unit": unit, "partner": partner, "rows": rows,
+            "first_month": ym(min(data)), "last_month": ym(max(data)), "source": source, "caution": caution}

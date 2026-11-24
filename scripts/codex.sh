@@ -23,7 +23,7 @@ case "${1:-}" in
 esac
 # 파일을 고치는 Codex는 작업 폴더 하나에 1개만(같은 폴더에서 둘이 고치면 서로 덮어씀). 다른 폴더는 bash scripts/worktree.sh 로 만든 codex2·codex3.
 if [ "${1:-}" = task ] && printf '%s ' "$@" | grep -q -- '--write' && node "$C" status 2>/dev/null | grep -q '| running |'; then
-  echo "이 폴더($(basename "$PWD"))에서 Codex가 이미 돌고 있어요. 고치는 일은 비어 있는 다른 Codex 작업 폴더에서 실행하세요(../lotte-ax-kit-codex2, ../lotte-ax-kit-codex3)."; exit 1
+  echo "이 폴더($(basename "$PWD"))에서 Codex가 이미 돌고 있어요. 고치는 일은 비어 있는 다른 Codex 작업 폴더에서 실행하세요: $(for d in lotte-ax-kit-codex lotte-ax-kit-codex2 lotte-ax-kit-codex3; do [ "$d" = "$(basename "$PWD")" ] || printf "../%s " "$d"; done)"; exit 1
 fi
 # 모델·추론 수준은 ~/.codex/config.toml(gpt-6.2-astra · xhigh)로 고정. 다른 값을 넘기면 막는다.
 for a in "$@"; do

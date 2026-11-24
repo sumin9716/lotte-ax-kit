@@ -7,6 +7,7 @@ import math
 import re
 import sys
 from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 
 import yaml
@@ -27,7 +28,7 @@ AMOUNT = re.compile(
     r"(?:\s*(?P<scale>[억만천])(?=\s*(?:대|톤|개|원|명|kg|$)))?"
     r"(?:\s*(?P<unit>개월분|개월|퍼센트|포인트|%p|%|킬로그램|그램|kg|kt|g|톤|대|배))?"
 )
-SCALE = {None: 1, "천": 1_000, "만": 10_000, "억": 100_000_000}
+SCALE_EXPONENT = {None: 0, "천": 3, "만": 4, "억": 8}
 PERCENT = {"%", "퍼센트"}
 VALIDATORS = {s["name"]: Draft202012Validator(s["parameters"]) for s in tools.TOOL_SPECS}
 
@@ -56,14 +57,19 @@ def line_mentions(line):
     matches = list(AMOUNT.finditer(line))
     previous = 0
     for i, m in enumerate(matches):
-        value = float(m["number"].replace(",", "").replace("−", "-")) * SCALE[m["scale"]]
+        value = Decimal(m["number"].replace(",", "").replace("−", "-"))
+        exponent = SCALE_EXPONENT[m["scale"]]
         unit = m["unit"]
         if unit == "kt":
-            value, unit = value * 1000, "톤"
+            exponent += 3
+            unit = "톤"
         elif unit in {"g", "그램"}:
-            value, unit = value / 1000, "kg"
+            exponent -= 3
+            unit = "kg"
         elif unit == "킬로그램":
             unit = "kg"
+        if exponent:
+            value = value.scaleb(exponent)
         suffix = line[m.end():]
         if value > 0 and unit in PERCENT and re.match(r"\s*(?:가량|만큼)?\s*(?:감소|하락|줄었|줄어)", suffix):
             value = -value
@@ -80,7 +86,7 @@ def line_mentions(line):
 
 
 def amounts(text):
-    return ((value, unit) for value, unit, _ in numeric_mentions(text))
+    return ((float(value), unit) for value, unit, _ in numeric_mentions(text))
 
 
 def linked_metric(path, context):
@@ -130,6 +136,14 @@ def expected_unit(path):
     return {"포인트"} if path.endswith("index") else None
 
 
+def matches_displayed_value(quoted, expected):
+    """원래 도구 값을 답변 자릿수로 표시한다. 112.70과 112.7은 서로 다른 정밀도다."""
+    digits = -quoted.as_tuple().exponent
+    if digits < 0:  # 예: 154.7만 대는 천 대 단위로 반올림했다.
+        return quoted == round(expected, digits)
+    return quoted == Decimal(f"{expected:.{digits}f}")
+
+
 def check_fields(paths, reference, actual, answer):
     """검증 대상 필드마다 답변에 별도 수치가 필요하다. 서로 다른 근사값을 한 숫자로 이중 채점하지 않는다."""
     problems = []
@@ -148,8 +162,9 @@ def check_fields(paths, reference, actual, answer):
             allowed = expected_unit(path)
             required[path] = sorted(
                 (i for i, (v, u, label) in enumerate(mentions)
-                 if (u is None or allowed is None or u in allowed) and close(v, target) and linked_metric(path, label)),
-                key=lambda i: abs(mentions[i][0] - target),
+                 if (u is None or allowed is None or u in allowed)
+                 and matches_displayed_value(v, target) and linked_metric(path, label)),
+                key=lambda i: abs(float(mentions[i][0]) - target),
             )
         elif str(target) not in answer:
             problems.append(("field", f"{path}의 판정 '{target}' 답변 누락"))
@@ -175,7 +190,7 @@ def check_fields(paths, reference, actual, answer):
             if j <= i or not (first.startswith("imports.ytd.") and second.startswith("imports.ytd.")):
                 continue
             a, b = field(reference, first), field(reference, second)
-            x, y = mentions[i][0], mentions[j][0]
+            x, y = float(mentions[i][0]), float(mentions[j][0])
             if abs(x - b) < abs(x - a) and abs(y - a) < abs(y - b):
                 problems.append(("number", f"{first}에 {second}의 수치를 인용"))
                 problems.append(("number", f"{second}에 {first}의 수치를 인용"))
@@ -219,6 +234,36 @@ def followup_checks(case_id, turn, calls, answer):
     return errors
 
 
+def row_answers(answer, labels):
+    """같은 줄에서도 한 대상명 뒤에서 다음 대상명 직전까지의 원문만 그 대상에 배정한다."""
+    separator = r"[\s,，·ㆍ・()（）]"
+    names = {}
+    for label in labels:
+        if isinstance(label, str):
+            name = re.sub(separator, "", label)
+            if name:
+                names[name] = label
+    if not names:
+        return {}
+    patterns = []
+    for name in sorted(names, key=len, reverse=True):
+        pattern = (separator + "*").join(map(re.escape, name))
+        if name[0].isdigit():
+            pattern = r"(?<!\d)" + pattern
+        if name[-1].isdigit():
+            pattern += r"(?!\d)"
+        patterns.append(pattern)
+    marker = re.compile("|".join(patterns))
+    sections = {}
+    for line in URL.sub(" ", answer).splitlines():
+        matches = list(marker.finditer(line))
+        for i, match in enumerate(matches):
+            label = names[re.sub(separator, "", match[0])]
+            end = matches[i + 1].start() if i + 1 < len(matches) else len(line)
+            sections.setdefault(label, []).append(line[match.end():end])
+    return {label: "\n".join(parts) for label, parts in sections.items()}
+
+
 def check_tool_answer(check, calls, answer, dispatch):
     """실제 이 턴의 호출과 답변을 한 쌍으로 채점한다. required_args는 지정한 인자만 비교한다."""
     paths = check.get("fields", [])
@@ -233,8 +278,8 @@ def check_tool_answer(check, calls, answer, dispatch):
     else:
         return 0, [("tool", f"{target} 호출 인자 불일치 또는 미호출 (기대 {expected})")]
 
-    # 표·목록의 값은 같은 시나리오나 실적월이 표시된 행에서만 인정한다.
     by_label = {}
+    table_paths = set()
     problems = []
     for path in paths:
         parent = path.rpartition(".")[0]
@@ -247,11 +292,15 @@ def check_tool_answer(check, calls, answer, dispatch):
             if not isinstance(label, str) or not label:
                 problems.append(("field", f"{path}에 해당하는 행 이름 누락"))
                 continue
+            table_paths.add(parent.rpartition(".")[0])
         by_label.setdefault(label, []).append(path)
+    # 검사 대상 필드가 없는 이웃 시나리오도 구간 경계로 사용한다.
+    labels = (row.get(check["row_key"]) for table in table_paths for row in field(result, table) if isinstance(row, dict))
+    sections = row_answers(answer, labels)
     matched = 0
     truth = dispatch(target, args)
     for label, group in by_label.items():
-        body = "\n".join(line for line in answer.splitlines() if label in line) if label else answer
+        body = sections.get(label, "") if label else answer
         errors = check_fields(group, truth, result, body)
         matched += len(group) - len(errors)
         problems.extend(errors)

@@ -1,0 +1,65 @@
+{
+  "observation_through": "2026-09",
+  "issue_month": "2026-11",
+  "target": "Japan METI item 0113, split indoor units up to 4.0 kW",
+  "unit": "units",
+  "weights_pct": {
+    "tree": 30.740063100207898,
+    "seasonal": 68.25993689979211,
+    "lstm": 1.0
+  },
+  "annual_units": 2792327,
+  "evaluation_months": 21,
+  "test_wape_pct": 13.018911582751182,
+  "seasonal_test_wape_pct": 7.581587160918506,
+  "months": [
+    {
+      "month": "2027-01",
+      "production_units": 193993
+    },
+    {
+      "month": "2027-02",
+      "production_units": 208194
+    },
+    {
+      "month": "2027-03",
+      "production_units": 259269
+    },
+    {
+      "month": "2027-04",
+      "production_units": 320394
+    },
+    {
+      "month": "2027-05",
+      "production_units": 304380
+    },
+    {
+      "month": "2027-06",
+      "production_units": 332779
+    },
+    {
+      "month": "2027-07",
+      "production_units": 297818
+    },
+    {
+      "month": "2027-08",
+      "production_units": 157335
+    },
+    {
+      "month": "2027-09",
+      "production_units": 174492
+    },
+    {
+      "month": "2027-10",
+      "production_units": 175295
+    },
+    {
+      "month": "2027-11",
+      "production_units": 178259
+    },
+    {
+      "month": "2027-12",
+      "production_units": 190119
+    }
+  ]
+}

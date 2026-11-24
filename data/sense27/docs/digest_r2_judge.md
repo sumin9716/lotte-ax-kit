@@ -168,3 +168,203 @@ PY
 ```
 
 </details>
+
+## 놓친 급증의 원인과 대안 규칙(2026-11-24)
+
+2026년 3월까지의 실적으로 5월 발주를 판단하면, 발주시차 두 달에서 목표는 7~9월 생산이다. 기본 규칙은 생산지수 **109.04**를 예상해 10%와 15% 폭에서 모두 유지를 택했다. 실제 지수는 **130.20**이었다. 3월에 관측된 판매 초과율보다 여름의 판매 초과율이 높았고, 늘어난 판매를 일본 내 생산이 맡은 몫도 커졌다.
+
+| 지표 | 3월 기준 판정에 쓴 값 | 7~9월 실현값 |
+|---|---:|---:|
+| 판매 초과율 | 20.70% | 42.95% |
+| 일본 내 생산 몫 | 17.70% | 25.74% |
+| 7~9월 평균 생산지수 | 109.04 | 130.20 |
+
+판매 초과율은 제조사 판매량이 평년 동월보다 얼마나 많았는지 월별로 구해 산술평균했다. 3월 판정은 1~3월 세 달을 사용했다. 생산 몫은 같은 기간의 생산 초과 대수 합계를 판매 초과 대수 합계로 나눈 값이다. 3월에 쓸 수 있었던 누적 구간은 2025년 9월부터 **7개월**이었다. **0.145**는 2026년 9월까지의 누적 몫, **0.328**은 그중 8~9월의 몫이다. [관측값 정의](../src/sense27/signals.py)
+
+**오차 21.16포인트 중 판매 초과율 상승의 기여는 13.98포인트, 일본 내 생산 몫 상승의 기여는 7.19포인트였다.** 월별 전망식에서는 두 비율을 곱한다. 각 목표월에서 판매율을 먼저 실현값으로 바꾼 경우와 생산 몫을 먼저 바꾼 경우의 기여를 평균해, 두 요인이 함께 변한 효과를 절반씩 배분했다. 이 값은 판정 지수의 **산술 분해**다. 규제나 선구매의 인과효과는 이 계산으로 추정할 수 없다. 두 기여의 합은 반올림 전에 전체 오차와 일치하며, 각각 소수 둘째 자리로 반올림해 더하면 0.01포인트 차이가 난다. [전망 계산식](../src/sense27/forecast.py)
+
+### 당시 관측으로 대안 규칙을 적용한 결과
+
+2025년 9월~2026년 3월의 일곱 기준월에서 발주시차를 두 달로 고정했다. 기본 규칙은 최근 세 달의 판매 초과율과 선구매 시작 이후 누적 생산 몫을 쓴다. 아래에서 ‘판매율’은 판매 초과율이며, 각 행은 적힌 입력만 바꿨다. 최근 2·3개월 생산 몫은 해당 기준월에 끝나는 **연속 달력월**의 초과 대수로 구했다. 판정 입력은 각 기준월까지의 자료로 산출하고 허용 범위(판매 초과율 0~100%, 생산 몫 5~50%)로 잘랐다. 실제 생산은 사후 채점에만 썼다.
+
+| 규칙 | 3월 예상 지수 | 10% 일치 | 10% 헛앞당김 | 10% 급증 포착 | 15% 일치 | 15% 헛앞당김 | 15% 급증 포착 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 기본 | 109.04 | 5/7 | 1 | 0 | 6/7 | 0 | 0 |
+| 판매율 1개월 | 107.21 | 5/7 | 1 | 0 | 6/7 | 0 | 0 |
+| 생산 몫 2개월 | 113.74 | 6/7 | 1 | 1 | 6/7 | 0 | 0 |
+| 판매율 1개월 + 생산 몫 2개월 | 110.95 | 6/7 | 1 | 1 | 6/7 | 0 | 0 |
+| 생산 몫 3개월 | 112.21 | 7/7 | 0 | 1 | 6/7 | 0 | 0 |
+| 판매율 1개월 + 생산 몫 3개월 | 109.73 | 6/7 | 0 | 0 | 6/7 | 0 | 0 |
+| 수입 보조 1개월 | 109.04 | 4/7 | 2 | 0 | 6/7 | 0 | 0 |
+| 수입 보조 3개월 | 109.04 | 5/7 | 1 | 0 | 6/7 | 0 | 0 |
+
+헛앞당김은 사전 판정만 앞당김이었던 횟수다. 급증 포착은 실제 앞당김이었던 유일한 구간(2026년 7~9월)을 3월 기준 판정에서 앞당겼는지 센 값이다. 최근 두 달의 생산 몫을 쓰면 10% 폭에서 **헛앞당김 한 번을 그대로 두고 급증 방향을 포착**했다. 15% 폭에서는 여덟 규칙 모두 유지였고 급증을 놓쳤다.
+
+**최근 3개월 몫의 7/7은 관측 구간의 시작에 따라 6/7이 된다.** 기존 관측 도구처럼 2025년 9월을 시작으로 삼으면 10월 판정에는 9~10월만 들어간다. 달력상 직전 8월까지 포함했을 때는 맞았던 10월 판정이 헛앞당김으로 바뀐다. 두 정의 모두 2026년 3월 기준으로는 7~9월 급증을 포착했다.
+
+**수입 보조 신호**는 기본 판매 초과율과 일본 완제품 수입 대수의 전년 동기 증가율 중 큰 값을 시장 초과율로 사용하는 탐색 규칙이다. 단월과 최근 석 달 합계를 각각 시험했으며 일곱 기준월 모두 전년 비교가 가능했다. 3월의 수입 증가율은 단월 **14.3%**, 석 달 합계 **15.2%**로 당시 기본 판매 초과율 **20.7%**보다 낮았다. 두 방식 모두 3월 판정은 그대로였고, 단월 신호는 폭 10%에서 2026년 2월 기준의 헛앞당김을 한 번 더 냈다.
+
+**해석 한계와 D-02 결정.** 이 재생에서 급증은 한 번뿐이고 인접한 목표 구간은 두 달씩 겹친다. 당시 공표본의 개정 이력이 없어 현재 저장본을 귀속월로 잘라 사용했다. 대안 규칙은 급증을 본 뒤 골랐으므로 이 표의 일치 수로 다음 급증의 포착률을 추정할 수 없다. **D-02는 열어 두고 시점별 누적 생산 몫을 쓰는 현행 판정 규칙과 시나리오 기본값 0.145를 유지한다.** 누적 몫과 최근 2·3개월 몫을 적용한 판정을 함께 보여 주는 화면은 발표 뒤 과제로 남긴다. [결정 기록](DECISIONS.md)
+
+<details>
+<summary>저장소 루트에서 오차 분해와 재생 표 재현</summary>
+
+아래 명령은 두 관측 구간 정의의 표를 모두 출력한다.
+
+```bash
+PYTHONPATH=data/sense27/src .venv/bin/python -B - <<'PY'
+from collections import defaultdict
+from math import isclose
+from statistics import mean
+from sense27 import baseline, judge, scenarios, series, signals
+
+bp, bs = baseline.monthly("production"), baseline.monthly("sales")
+origins = series.month_range((2025, 9), (2026, 3))
+target = series.month_range((2026, 7), (2026, 9))
+p = series.meti("production", as_of=target[-1])
+s = series.meti("sales", as_of=target[-1])
+
+def share(months, production, sales):
+    extra_sales = sum(sales[k] - bs[k[1]] for k in months)
+    assert extra_sales > 0  # 이 재생에서 사용한 모든 관측 구간
+    return sum(production[k] - bp[k[1]] for k in months) / extra_sales
+
+march = judge.now(2, "2026-03")
+ex = march["observed"]["excess"]
+r0, h0 = ex["sales_excess_rate_last3"], ex["domestic_share"]
+pred = march["scenarios"][0]["window_index"]
+rates, actual_indices, sales_parts, share_parts = [], [], [], []
+for k in target:
+    m = k[1]
+    r, h = s[k] / bs[m] - 1, share([k], p, s)
+    scale = 100 * bs[m] / bp[m]
+    rates.append(r)
+    actual_indices.append(100 * p[k] / bp[m])
+    sales_parts.append(scale * (r - r0) * (h0 + h) / 2)
+    share_parts.append(scale * (h - h0) * (r0 + r) / 2)
+actual = mean(actual_indices)
+gap = actual - pred
+assert isclose(mean(sales_parts) + mean(share_parts), gap)
+print(f"| 판매 초과율 | {r0:.2%} | {mean(rates):.2%} |")
+print(f"| 일본 내 생산 몫 | {h0:.2%} | {share(target, p, s):.2%} |")
+print(f"| 7~9월 평균 생산지수 | {pred:.2f} | {actual:.2f} |")
+print("오차 / 판매 기여 / 생산 몫 기여", *(f"{v:.2f}" for v in (gap, mean(sales_parts), mean(share_parts))))
+
+params = scenarios.load()["parameters"]
+print("3월 수입 전년비(단월, 3개월)", march["observed"]["imports"]["last_month_yoy_pct"],
+      march["observed"]["imports"]["yoy_pct"])
+sep = signals.observed("2026-09")["excess"]
+print("생산 몫(기본, 9월까지 누적, 8~9월)",
+      params["domestic_share_up"]["default"], sep["domestic_share"], sep["domestic_share_last2"])
+def setting(name, value):
+    low, high = params[name]["range"]
+    return {"param": name, "value": max(low, min(high, value))}
+
+def candidates(k, calendar):
+    obs = signals.observed(series.ym(k))
+    ex = obs["excess"]
+    rate, part = ex["sales_excess_rate_last3"], ex["domestic_share"]
+    latest_rate = ex["sales_excess_rate_by_month"][series.ym(k)]
+    yield "기본", rate, part
+    yield "판매율 1개월", latest_rate, part
+    past_p, past_s = series.meti("production", as_of=k), series.meti("sales", as_of=k)
+    for n in (2, 3):
+        start = series.shift(k, 1 - n)
+        if not calendar:
+            start = max(start, signals.PREBUY_START)
+        recent = round(share(series.month_range(start, k), past_p, past_s), 3)
+        yield f"생산 몫 {n}개월", rate, recent
+        yield f"판매율 1개월 + 생산 몫 {n}개월", latest_rate, recent
+    for n, field in ((1, "last_month_yoy_pct"), (3, "yoy_pct")):
+        yoy = obs["imports"].get(field)
+        if yoy is not None:
+            yield f"수입 보조 {n}개월", max(rate, yoy / 100), part
+
+for calendar in (True, False):
+    records = defaultdict(list)
+    print("연속 달력월" if calendar else "선구매 시작월부터")
+    for k in origins:
+        for label, rate, part in candidates(k, calendar):
+            changes = [setting("remaining_excess_rate", rate), setting("domestic_share_up", part)]
+            for band in (10, 15):
+                result = judge.now(2, series.ym(k), changes + [setting("band_pct", band)])
+                order = series.parse_ym(result["order_month"])
+                months = [series.shift(order, lag) for lag in (2, 3, 4)]
+                realized = mean(100 * p[m] / bp[m[1]] for m in months)  # 사후 채점 전용
+                row = result["scenarios"][0]
+                truth = ("앞당김" if realized >= row["advance_threshold"] else
+                         "축소" if realized <= row["reduce_threshold"] else "유지")
+                records[label, band].append((result["decision"]["now"], truth, row["window_index"]))
+                if band == 10 and label in ("생산 몫 3개월", "수입 보조 1개월") and result["decision"]["now"] == "앞당김":
+                    print("앞당김 기준월", label, series.ym(k), "사후", truth)
+    for label, band in records:
+        if band != 10:
+            continue
+        cells = []
+        for width in (10, 15):
+            rows = records[label, width]
+            hits = sum(a == b for a, b, _ in rows)
+            false_advances = sum(a == "앞당김" and b != a for a, b, _ in rows)
+            caught = sum(a == b == "앞당김" for a, b, _ in rows)
+            cells.extend([f"{hits}/{len(rows)}", str(false_advances), str(caught)])
+        print(f"| {label} | {rows[-1][2]:.2f} | " + " | ".join(cells) + " |")
+PY
+```
+
+</details>
+
+<details>
+<summary>후속 질문의 축소월·조건 유지 동작을 다시 검사하는 명령</summary>
+
+아래 명령은 현재 체크아웃의 런타임을 사용한다. 다른 버전을 대조하려면 `SENSE27_SRC`에 그 버전의 `data/sense27/src` 경로를 지정한다. 모의 함수 호출로 모델이 생략하거나 바꾼 인자를 시험하므로 API 키는 필요 없다.
+
+11월 24일 17:05 사본에서는 판정 직후 축소를 물으면 시차 두 달을 유지했다. 기본 폭에서는 빠른 반동 경로만 2027-03, 폭 15%에서는 모두 계산 기간에 없음이었다. 다만 반대 근거를 사이에 끼우면 시차를 다시 물었다. 축소 시작 발주월은 해당 발주가 대응하는 세 달의 평균지수가 축소선 이하인 첫 달이다. 이 시차에서 2028-03까지의 생산으로 판단할 수 있는 마지막 발주월은 2027-11이다. 모의 호출은 대화와 다른 시차·폭 및 변경 폭을 받지 못하는 판정 재생 도구를 거부했으나, ‘지금’ 질문에 과거 기준월을, 선택한 B 경로에 A 경로를 추가하는 호출은 허용했다. 아래 결과를 이 기록과 비교하면 후속 버전에서 어떤 동작이 바뀌었는지 확인할 수 있다.
+
+```bash
+PYTHONPATH="${SENSE27_SRC:-data/sense27/src}" .venv/bin/python -B - <<'PY'
+import json
+from types import SimpleNamespace as Item
+from sense27 import forecast, series
+from sense27.agent_app import Conversation
+
+first = "발주시차가 두 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"
+wide = "판정 폭을 15%로 바꾸면 지금 발주는?"
+cut = "그럼 언제부터 줄여야 하나요?"
+counter = "반대 근거를 보여 주세요."
+fit = "어느 시나리오에 가장 가까운가요?"
+chat = Conversation()
+for question in (first, cut, wide, cut, fit, counter, cut):
+    reply = chat.ask(question)
+    print(question, [t["args"] for t in reply["trace"] if t["tool"] == "judge_now"])
+    print(reply.get("preview") or reply["answer"].splitlines()[0])
+
+months = forecast.path("B_fast_from_april", as_of="2026-09")["months"]
+print("생산 경로 끝 / 두 달 시차의 마지막 발주월", months[-1],
+      series.ym(series.shift(series.parse_ym(months[-3]), -2)))
+
+def model_probe(prior, question, name, args):
+    chat = Conversation()
+    for q in prior:
+        chat.ask(q)
+    call = Item(type="function_call", name=name, arguments=json.dumps(args), call_id="probe")
+    responses = iter([Item(output=[call]), Item(output=[])])
+    chat.provider, chat.model = "openai", "mock"
+    chat.client = Item(responses=Item(create=lambda **kwargs: next(responses)))
+    reply = chat.ask(question)
+    for t in reply["trace"]:
+        if t["tool"] == name:
+            result = t["result"]
+            print(name, t["args"], result.get("error") or result.get("decision", {}).get("now")
+                  or result.get("scenario", {}).get("id"))
+
+for name, args in (("judge_now", {}), ("judge_now", {"lead_months": 3}),
+                   ("judge_now", {"changes": [{"param": "band_pct", "op": "set", "value": 10}]}),
+                   ("compare_scenarios", {}), ("judge_replay", {"start": "2026-07", "end": "2026-09"})):
+    model_probe([first, wide], cut, name, args)
+model_probe([], first, "judge_now", {"as_of": "2026-07"})
+model_probe(["4월부터 빠른 반동 시나리오의 생산 전망을 보여 주세요."],
+            "그 시나리오의 전망을 다시 보여 주세요.", "run_forecast", {"scenario_id": "A_demand_holds"})
+PY
+```
+
+</details>

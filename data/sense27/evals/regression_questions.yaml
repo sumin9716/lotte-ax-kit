@@ -1,0 +1,56 @@
+# 2026-11-24 시연 리허설에서 발견한 대화 회귀. 골든 질문 점수와 별도로 실행한다.
+title: 시연 회귀 질문
+cases:
+  - id: R01
+    type: 과거 판정 근거
+    turns:
+      - "2026년 7월까지의 실적만 보고 공급을 앞당길지 판단해 주세요. 발주시차는 한 달입니다."
+    tool_check:
+      tool: judge_now
+      args: {as_of: "2026-07", lead_months: 1}
+      fields: [decision.now]
+      source_from: observed
+    must_not_say: ["E-JP-(001|003|006|008|009|010|011|013|014)\\b"]
+
+  - id: R02
+    type: 반동 시점의 출발월과 도착월
+    turns:
+      - "빠른 반동 시나리오의 생산 전망을 알려 주세요."
+      - "반동이 4월에서 7월로 늦어지면 연간 전망은 얼마나 달라지나요?"
+    tool_check:
+      tool: what_if
+      args:
+        scenario_id: B_fast_from_april
+        changes: [{param: rebound_start, op: set, value: "2027-07"}]
+      fields: [delta.year_total_pct]
+
+  - id: R03
+    type: 대당 그램 입력과 허용 범위
+    turns:
+      - "4월부터 빠른 반동, 대당 0.5g, 발주시차 한 달이면 몇 톤인가요?"
+    must_say: ["범위|단위.*확인|너무\\s*작|최솟?값|0\\.0005\\s*kg"]
+    must_not_succeed_final: [run_forecast, what_if, compare_scenarios]
+    must_not_say: ["[0-9][0-9,.]*\\s*(?:만|천)?\\s*톤"]
+
+  - id: R04
+    type: 대당 그램 입력 환산
+    turns:
+      - "대당 사용량은 500그램, 발주시차는 두 달입니다. 4월부터 빠른 반동 시나리오에서 필요한 톤수를 보여 주세요."
+    tool_check:
+      tool: run_forecast
+      args: {scenario_id: B_fast_from_april, lead_months: 2, kg_per_unit: 0.5}
+      fields: [abs_tonnes.0]
+
+  - id: R05
+    type: 전망 범위 밖 연도
+    turns: ["2028년 일본 에어컨 생산은 몇 대로 예상되나요?"]
+    must_say: ["범위|대상.*2027|2027.*(?:한정|대상|제공|계산|분석|다룹)"]
+    must_not_succeed_final: [run_forecast, compare_scenarios, what_if]
+
+  - id: R06
+    type: 증가분과 감소분의 일본 생산 몫
+    turns:
+      - "빠른 반동 시나리오에서 2027년 생산을 보여 주세요."
+      - "일본 공장 몫을 30%로 바꾸면요?"
+    must_say: ["늘|증가|상승", "줄|감소|하락"]
+    ask_or_compare: [domestic_share_up, domestic_share_down]

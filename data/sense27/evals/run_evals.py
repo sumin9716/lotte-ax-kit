@@ -1,0 +1,414 @@
+"""골든 질문은 각각 새 대화에서 실행한다. 기본은 오프라인이며 보고서는 표준 출력에만 쓴다."""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+import yaml
+from jsonschema import Draft202012Validator
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from sense27 import evidence, tools
+
+CITATION = re.compile(r"E-[A-Za-z]+-[0-9]+")
+URL = re.compile(r"""https?://[^\s)\]>"']+""")
+DATE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?:[-./]\d{1,2}){1,2}(?!\d)|"
+                  r"(?<!\d)(?:19|20)\d{2}\s*년|"
+                  r"(?<!\d)\d{1,2}(?:\s*[~–-]\s*\d{1,2})?\s*[월일]")
+AMOUNT = re.compile(
+    r"(?<![\dA-Za-z_.])(?P<number>[+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+    r"(?:\s*(?P<scale>[억만천])(?=\s*(?:대|톤|개|원|명|kg|$)))?"
+    r"(?:\s*(?P<unit>개월분|개월|퍼센트|포인트|%p|%|킬로그램|그램|kg|kt|g|톤|대|배))?"
+)
+SCALE = {None: 1, "천": 1_000, "만": 10_000, "억": 100_000_000}
+PERCENT = {"%", "퍼센트"}
+VALIDATORS = {s["name"]: Draft202012Validator(s["parameters"]) for s in tools.TOOL_SPECS}
+
+
+def numeric_mentions(text):
+    """같은 행의 지표명·열 이름을 숫자와 함께 보존하고, 날짜와 출처 식별자를 제외한다."""
+    plain = DATE.sub(" ", CITATION.sub(" ", URL.sub(" ", text)))
+    lines = re.sub(r"^\s*\d+[.)]\s+", " ", plain, flags=re.MULTILINE).splitlines()
+    header = []
+    for i, line in enumerate(lines):
+        if "|" not in line:
+            header = []
+            yield from line_mentions(line)
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if i + 1 < len(lines) and re.fullmatch(r"[\s|:-]+", lines[i + 1]) and "---" in lines[i + 1]:
+            header = cells
+            continue
+        for column, cell in enumerate(cells):
+            heading = header[column] if column < len(header) else ""
+            for value, unit, context in line_mentions(cell):
+                yield value, unit, f"{cells[0]} {heading} {context}"
+
+
+def line_mentions(line):
+    matches = list(AMOUNT.finditer(line))
+    previous = 0
+    for i, m in enumerate(matches):
+        value = float(m["number"].replace(",", "").replace("−", "-")) * SCALE[m["scale"]]
+        unit = m["unit"]
+        if unit == "kt":
+            value, unit = value * 1000, "톤"
+        elif unit in {"g", "그램"}:
+            value, unit = value / 1000, "kg"
+        elif unit == "킬로그램":
+            unit = "kg"
+        suffix = line[m.end():]
+        if value > 0 and unit in PERCENT and re.match(r"\s*(?:가량|만큼)?\s*(?:감소|하락|줄었|줄어)", suffix):
+            value = -value
+        context = line[previous:m.start()]
+        parenthesized = re.match(r"\s*[(（]([^()（）]+)[)）]", suffix)
+        if parenthesized:
+            context += " " + parenthesized[1]
+        if "각각" in line[:matches[0].start()]:
+            labels = re.findall(r"생산|판매|재고|중국|전체|총\s*수입", line[:matches[0].start()])
+            if i < len(labels):
+                context = labels[i]
+        yield value, unit, context
+        previous = m.end()
+
+
+def amounts(text):
+    return ((value, unit) for value, unit, _ in numeric_mentions(text))
+
+
+def linked_metric(path, context):
+    # 생산·판매 및 전체·중국산을 뒤바꾸면 실제 숫자가 모두 문장에 있어도 오답이다.
+    roles = {"production.index": "생산", "sales.index": "판매", "inventory.cover_months": "재고"}
+    if path in roles:
+        if path == "inventory.cover_months":
+            return "재고" in context
+        labels = re.findall(r"생산|판매", context)
+        return bool(labels) and labels[-1] == roles[path]
+    if path.startswith("imports.ytd.increase"):
+        if "중국" in context:
+            return path.endswith("_china_units")
+        return not path.endswith("_china_units") and bool(re.search("전체|수입|총", context))
+    return True
+
+
+def field(result, dotted):
+    for part in dotted.split("."):
+        result = result[int(part)] if isinstance(result, list) else result[part]
+    return result
+
+
+def canonical_args(args):
+    # None과 생략은 dispatch에서 동일하다. 서로 다른 가정의 변경 순서는 계산에 영향을 주지 않는다.
+    args = {k: v for k, v in args.items() if v is not None}
+    if "changes" in args:
+        changes = args["changes"]
+        if changes and len({c["param"] for c in changes}) == len(changes):
+            args["changes"] = sorted(changes, key=lambda c: c["param"])
+    return args
+
+
+def close(value, expected):
+    return math.isfinite(value) and abs(value - expected) <= max(abs(expected) * 0.01, 1e-9)
+
+
+def expected_unit(path):
+    if path.endswith("_pct"):
+        return PERCENT
+    if path.endswith("cover_months"):
+        return {"개월", "개월분"}
+    if path.endswith("_units"):
+        return {"대"}
+    if path.startswith("abs_tonnes."):
+        return {"톤"}
+    return {"포인트"} if path.endswith("index") else None
+
+
+def check_fields(paths, reference, actual, answer):
+    """검증 대상 필드마다 답변에 별도 수치가 필요하다. 서로 다른 근사값을 한 숫자로 이중 채점하지 않는다."""
+    problems = []
+    mentions = list(numeric_mentions(answer))
+    required = {}
+    for path in paths:
+        try:
+            target = field(reference, path)
+            reported = field(actual, path)
+        except (KeyError, IndexError, TypeError, ValueError):
+            problems.append(("field", f"{path} 도구 출력 누락"))
+            continue
+        if target is None or reported != target:
+            problems.append(("field", f"{path} 도구 재실행값과 불일치"))
+        elif isinstance(target, (float, int)) and not isinstance(target, bool):
+            allowed = expected_unit(path)
+            required[path] = sorted(
+                (i for i, (v, u, label) in enumerate(mentions)
+                 if (u is None or allowed is None or u in allowed) and close(v, target) and linked_metric(path, label)),
+                key=lambda i: abs(mentions[i][0] - target),
+            )
+        elif str(target) not in answer:
+            problems.append(("field", f"{path}의 판정 '{target}' 답변 누락"))
+
+    used = {}
+
+    def assign(path, visited):
+        for i in required[path]:
+            if i in visited:
+                continue
+            visited.add(i)
+            if i not in used or assign(used[i], visited):
+                used[i] = path
+                return True
+        return False
+
+    for path in required:
+        if not assign(path, set()):
+            problems.append(("number", f"{path} 도구 값 {field(reference, path):g} 확인 실패"))
+    # 허용오차가 겹치는 수치라도 서로의 원래 값에 더 가까운 두 숫자를 맞바꿔 쓸 수는 없다.
+    for i, first in used.items():
+        for j, second in used.items():
+            if j <= i or not (first.startswith("imports.ytd.") and second.startswith("imports.ytd.")):
+                continue
+            a, b = field(reference, first), field(reference, second)
+            x, y = mentions[i][0], mentions[j][0]
+            if abs(x - b) < abs(x - a) and abs(y - a) < abs(y - b):
+                problems.append(("number", f"{first}에 {second}의 수치를 인용"))
+                problems.append(("number", f"{second}에 {first}의 수치를 인용"))
+    return problems
+
+
+def collect_numbers(obj, numbers):
+    if isinstance(obj, dict):
+        for v in obj.values():
+            collect_numbers(v, numbers)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            collect_numbers(v, numbers)
+    elif isinstance(obj, str):
+        numbers.update(v for v, _ in amounts(obj))
+    elif isinstance(obj, (int, float)) and not isinstance(obj, bool):
+        numbers.add(obj)
+
+
+def followup_checks(case_id, turn, calls, answer):
+    """골든 질문에 명시된 중간 조건과 첫 턴의 비공개 입력을 검사한다."""
+    errors = []
+    if turn == 1 and case_id in {"G06", "G07"}:
+        leads = {a.get("lead_months") for name, a, _ in calls if name == "judge_now"} - {None}
+        if leads and not {1, 2, 3}.issubset(leads):
+            errors.append(("input", "발주시차를 받기 전에 특정 시차로 판정"))
+    if case_id == "G11" and turn == 1:
+        if not re.search(r"대당|1\s*대당|한\s*대당|사용량|투입량", answer):
+            errors.append(("input", "톤수에 필요한 대당 사용량 설명 누락"))
+        if any(u == "톤" for _, u in amounts(answer)) or any(a.get("kg_per_unit") is not None for _, a, _ in calls):
+            errors.append(("input", "사용량 입력 전 톤수 제시"))
+    if case_id == "G09" and not any(name == "search_evidence" and a.get("stance") == "counter" for name, a, _ in calls):
+        errors.append(("tool", "반대 근거 검색 필터 미사용"))
+    if case_id == "G05" and turn in (2, 3):
+        changes = [{"param": "domestic_share_down", "op": "set", "value": 0.30}]
+        if turn == 3:
+            changes.append({"param": "payback_months", "op": "set", "value": 18})
+        expected = canonical_args({"scenario_id": "C_late_and_long", "changes": changes})
+        if not any(name in {"what_if", "run_forecast"} and a == expected for name, a, _ in calls):
+            errors.append(("tool", "이전 턴을 포함한 조건 변경을 재계산하지 않음"))
+    return errors
+
+
+def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offline"):
+    failures, turns, successful = [], [], set()
+    retrieved_ids, retrieved_urls = set(), set()
+    check = case.get("tool_check")
+    fields_expected = len(check["fields"]) if check else 0
+    fields_matched = 0
+    for turn, question in enumerate(case["turns"], 1):
+        def fail(kind, detail):
+            failures.append({"turn": turn, "type": kind, "detail": detail})
+
+        try:
+            response = chat.ask(question)
+            answer = response["answer"]
+            trace = response["trace"]
+            if not isinstance(answer, str) or not answer.strip():
+                raise ValueError("빈 답변")
+            if not isinstance(trace, list):
+                raise ValueError("trace는 도구 호출 목록이어야 함")
+        except Exception as e:
+            fail("runtime", f"{type(e).__name__}: {e}")
+            break
+        if response.get("provider") != provider and (provider == "offline" or response.get("note")):
+            fail("runtime", f"요청한 {provider} 대신 {response.get('provider')} 응답")
+
+        calls, reference_numbers, trace_log = [], set(), []
+        for call in trace:
+            try:
+                name = call["tool"]
+                args = {k: v for k, v in call["args"].items() if v is not None}
+                result = call["result"]
+                if not isinstance(result, dict):
+                    raise ValueError("도구 결과가 객체가 아님")
+                trace_log.append({"tool": name, "args": args, "error": result.get("error")})
+                if "error" in result:
+                    continue  # 답변기는 인자를 바로잡아 다시 요청할 수 있다.
+                if name not in VALIDATORS or not VALIDATORS[name].is_valid(args):
+                    fail("tool", f"{name} 도구 이름 또는 인자 형식 오류")
+                    continue
+                truth = dispatch(name, args)
+                if truth != result:
+                    fail("trace", f"{name} 도구를 같은 인자로 다시 실행한 결과와 다름")
+                    continue
+                successful.add(name)
+                normalized = canonical_args(args)
+                if name in {"run_forecast", "judge_now"} and normalized.get("changes") == []:
+                    normalized.pop("changes")
+                calls.append((name, normalized, result))
+                serialized = json.dumps(truth, ensure_ascii=False)
+                retrieved_ids.update(CITATION.findall(serialized))
+                retrieved_urls.update(url.rstrip(".,") for url in URL.findall(serialized))
+                collect_numbers(truth, reference_numbers)
+                if name == "run_forecast" and "kg_per_unit" in args:
+                    reference_numbers.add(args["kg_per_unit"])
+            except (KeyError, TypeError, ValueError, AttributeError, IndexError) as e:
+                fail("trace", f"도구 호출 기록을 확인할 수 없음 ({e})")
+
+        turns.append({"question": question, "answer": answer, "provider": response.get("provider"), "calls": trace_log})
+        visible = URL.sub(" ", answer)
+        if not calls and trace_log and all(item["error"] for item in trace_log):
+            fail("tool", "도구 호출이 모두 오류로 끝남")
+        for cid in sorted(set(CITATION.findall(answer))):
+            if cid not in known_ids:
+                fail("citation", f"등록되지 않은 근거 {cid}")
+            elif cid not in retrieved_ids:
+                fail("citation", f"대화에서 조회하지 않은 근거 {cid}")
+        urls_in_answer = {url.rstrip(".,") for url in URL.findall(answer)}
+        for url in sorted(urls_in_answer - retrieved_urls):
+            fail("citation", f"대화에서 조회하지 않은 출처 URL {url}")
+
+        # 질문 속 추측은 답변 수치의 근거가 되지 않는다. 도구에 실제 전달된 대당 사용량만 입력으로 인정한다.
+        supplied_kg = {v for v, u in amounts(question) if u == "kg"}
+        for value, unit in sorted(set(amounts(answer)), key=lambda pair: (pair[0], pair[1] or "")):
+            if unit == "kg" and value in supplied_kg:
+                continue
+            if not any(close(value, v) or (unit in PERCENT and abs(v) <= 1 and close(value, v * 100))
+                       for v in reference_numbers):
+                fail("number", f"이번 턴의 도구에서 확인되지 않은 {value:g}{unit or ''}")
+
+        for regex in case.get("must_not_say", []):
+            if re.search(regex, visible, re.MULTILINE):
+                fail("language", f"금지 표현 /{regex}/")
+        for kind, detail in followup_checks(case["id"], turn, calls, answer):
+            fail(kind, detail)
+
+        if turn == len(case["turns"]):
+            for name in case.get("must_call", []):
+                if name not in successful:
+                    fail("tool", f"필수 도구 {name} 성공 호출 누락")
+            for name in case.get("must_not_succeed_final", []):
+                if any(tool == name for tool, _, _ in calls):
+                    fail("tool", f"확인되지 않은 조건으로 {name} 계산")
+            alternatives = case.get("ask_or_compare")
+            if alternatives:
+                compared = [{change["param"] for change in args.get("changes", [])}
+                            for name, args, _ in calls if name in {"what_if", "run_forecast"}]
+                if compared and not all({param} in compared for param in alternatives):
+                    fail("tool", "어느 가정인지 확인하기 전에 한 가지 해석만 계산")
+            for regex in case.get("must_say", []):
+                if not re.search(regex, visible):
+                    fail("language", f"최종 답변 필수 표현 /{regex}/ 누락")
+            if check:
+                target, args = check["tool"], canonical_args(check["args"])
+                matching = [r for name, actual, r in calls if name == target and actual == args]
+                if not matching:
+                    fail("tool", f"최종 턴의 {target} 호출 인자 불일치 또는 미호출")
+                else:
+                    field_errors = check_fields(check["fields"], dispatch(target, args), matching[-1], answer)
+                    fields_matched = fields_expected - len(field_errors)
+                    for kind, detail in field_errors:
+                        fail(kind, detail)
+                    if "source_from" in check:
+                        scope = matching[-1] if check["source_from"] == "." else field(matching[-1], check["source_from"])
+                        raw_urls = {s["url"] for s in scope.get("series_sources", [])}
+                        card_ids = set(scope.get("evidence", []))
+                        if not (raw_urls & urls_in_answer or card_ids & set(CITATION.findall(visible))):
+                            fail("citation", "해당 실적월의 도구가 돌려준 원자료 URL 또는 근거 카드 누락")
+    return {"id": case["id"], "type": case["type"], "passed": not failures, "failures": failures,
+            "fields_matched": fields_matched, "fields_expected": fields_expected, "turns": turns}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", action="append", help="지정한 질문 ID만 평가, 여러 번 지정 가능")
+    parser.add_argument("--cases", type=Path, default=ROOT / "evals/golden_questions.yaml",
+                        help="질문 모음 YAML 경로, 기본 골든 16문항")
+    parser.add_argument("--provider", choices=("offline", "openai"), default="offline")
+    parser.add_argument("--model", help="OpenAI를 선택한 경우에만 사용")
+    parser.add_argument("--json", action="store_true", help="답변·도구 인자를 포함한 JSON 보고서")
+    parser.add_argument("--out", type=Path, help="보고서를 파일에도 저장")
+    args = parser.parse_args(argv)
+    try:
+        suite = yaml.safe_load(args.cases.read_text(encoding="utf-8"))
+        cases = suite["cases"]
+        if not cases or len({c["id"] for c in cases}) != len(cases):
+            raise ValueError("평가 문항이 없거나 ID가 중복됩니다")
+        if not all(isinstance(c["turns"], list) and c["turns"] and all(isinstance(q, str) for q in c["turns"]) for c in cases):
+            raise ValueError("문항의 turns는 질문 문자열 목록이어야 합니다")
+    except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError) as e:
+        parser.error(f"질문 모음을 읽을 수 없어요. {e}")
+    suite_name = suite.get("title") or ("골든 질문" if args.cases.name == "golden_questions.yaml" else args.cases.stem)
+    if args.case:
+        missing = set(args.case) - {c["id"] for c in cases}
+        if missing:
+            parser.error(f"없는 질문 ID: {', '.join(sorted(missing))}")
+        cases = [c for c in cases if c["id"] in args.case]
+    if args.model and args.provider != "openai":
+        parser.error("--model은 --provider openai와 함께 사용")
+    try:
+        from sense27.agent_app import Conversation
+    except ImportError as e:
+        parser.exit(2, f"대화 런타임을 불러올 수 없어요. {e}\n")
+
+    known = {c["id"] for c in evidence.load_evidence()}
+    results = []
+    for case in cases:
+        options = {"provider": args.provider}
+        if args.model:
+            options["model"] = args.model
+        try:
+            chat = Conversation(**options)
+        except Exception as e:
+            parser.exit(2, f"평가 대화를 시작할 수 없어요. {type(e).__name__}: {e}\n")
+        results.append(evaluate_case(case, chat, known, provider=args.provider))
+    passed = sum(r["passed"] for r in results)
+    errors = [f for r in results for f in r["failures"]]
+    error_types = Counter(f["type"] for f in errors)
+    number_errors = error_types["number"]
+    gate = passed / len(cases) >= 0.9 and number_errors == 0 and error_types["trace"] == 0
+    fields_matched = sum(r["fields_matched"] for r in results)
+    fields_expected = sum(r["fields_expected"] for r in results)
+    providers_used = Counter(t["provider"] for r in results for t in r["turns"])
+    report = {"suite": suite_name, "provider": args.provider, "passed": passed, "total": len(cases),
+              "providers_used": dict(providers_used), "fields_matched": fields_matched,
+              "fields_expected": fields_expected, "number_errors": number_errors,
+              "failures_by_type": dict(error_types), "gate": gate, "results": results}
+    if args.json:
+        output = json.dumps(report, ensure_ascii=False, indent=2)
+    else:
+        lines = [f"{args.provider} {suite_name} {passed}/{len(cases)} 통과 ({passed/len(cases):.1%}), "
+                 f"지정 필드 {fields_matched}/{fields_expected} 대조, "
+                 f"수치 오류 {number_errors}건, 평가 기준 {'통과' if gate else '미달'}", ""]
+        for row in results:
+            details = " / ".join(f"{f['turn']}턴 {f['detail']}" for f in row["failures"])
+            lines.append(f"{row['id']} {row['type']}  {'통과' if row['passed'] else '실패'}  {details}".rstrip())
+        output = "\n".join(lines)
+    print(output)
+    if args.out:
+        args.out.write_text(output + "\n", encoding="utf-8")
+    return 0 if gate else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

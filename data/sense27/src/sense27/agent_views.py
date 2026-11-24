@@ -12,6 +12,9 @@ def cards(result, claims=True):
     available = [c for c in result["cards"] if "error" not in c]
     for card, cite in zip(available, result["citations"]):
         mark = " · 원문 재확인 전" if card.get("verification") == "snippet_only" else ""
+        url = card.get("url") or ""
+        if url.startswith(("https://", "http://")) and cite.endswith(url):
+            cite = f"{cite.removesuffix(url)}[원문](<{url}>)"
         if claims:
             lines.append(f"- {kind[card['kind']]}{mark} · {card['claim_ko']}  \n  {cite}")
         else:
@@ -88,22 +91,61 @@ def annual_units(projections):
     return lines[0] + "\n\n" + "\n".join(lines[1:])
 
 
+def scenario_fit(r):
+    labels = {s["id"]: s["label"] for s in r["scenarios"]}
+    lines = [f"{r['as_of']['production']} 생산 실적에서 관측 가능한 가정으로 비교한 결과입니다."]
+    for group in r["indistinguishable"]:
+        names = ", ".join(labels[sid] for sid in group)
+        lines.append(f"{names} 경로는 현재 실적으로 서로 구분할 수 없습니다." if len(group) > 1 else names)
+    if not any(s["compatible"] for s in r["scenarios"]):
+        lines.append("적용한 가정과 관측값이 일치하는 시나리오가 없습니다.")
+    return "\n\n".join(lines)
+
+
+def judge_overview(r, *, user_band=False):
+    summary = f"{r['order_month']} 발주 판정은 **{r['decision']['now'] or '판정 보류'}**입니다."
+    indices = {s["window_index"] for s in r["scenarios"]}
+    if len(indices) == 1 and None not in indices:
+        summary += f" 모든 시나리오의 평균지수는 **{next(iter(indices)):.1f}**입니다."
+    context = f"{r['as_of']['production']} 생산 실적 · 발주시차 {r['lead_months']}개월"
+    rules = {(s.get("band_pct"), s.get("advance_threshold")) for s in r["scenarios"]}
+    if len(rules) == 1:
+        band, threshold = next(iter(rules))
+        if band is not None and threshold is not None:
+            context += f" · 판정 폭 {str(band).removesuffix('.0')}%, {str(threshold).removesuffix('.0')} 이상이면 앞당김"
+    if user_band:
+        context += " · 판정 폭은 사용자 가정"
+    summary += f" ({context})"
+    header = "| 시나리오 | 평균지수 | 준비 판정 | 축소 시작 발주월 |"
+    separator = "|---|---:|---|---|"
+    per_scenario = len(rules) > 1
+    if per_scenario:
+        header += " 판정 폭 | 앞당김 기준선 |"
+        separator += "---:|---:|"
+    lines = [header, separator]
+    for s in r["scenarios"]:
+        index = f"{s['window_index']:.1f}" if s["window_index"] is not None else "계산 불가"
+        line = f"| {s['label']} | {index} | {s['action_now'] or '판정 보류'} | {s.get('reduce_order_from') or '계산 기간에 없음'} |"
+        if per_scenario:
+            band, threshold = s.get("band_pct"), s.get("advance_threshold")
+            band_text = str(band).removesuffix(".0") + "%" if band is not None else "미확인"
+            threshold_text = str(threshold).removesuffix(".0") if threshold is not None else "미확인"
+            line += f" {band_text} | {threshold_text} |"
+        lines.append(line)
+    return summary + "\n\n" + "\n".join(lines) + "\n\n지수는 소수 첫째 자리로 표시하며, 판정에는 반올림 전 값을 사용합니다."
+
+
 def judge(r):
     if r["needs"]:
         return "소재 발주시차가 필요합니다. 수지 발주가 일본 에어컨 생산보다 몇 달 앞서는지 알려 주세요."
-    lines = [f"생산 실적 {r['as_of']['production']} 기준, {r['order_month']} 발주 판정은 **{r['decision']['now']}**입니다. "
-             f"사용자 발주시차 {r['lead_months']}개월을 적용했습니다. {r['decision']['basis']}",
-             "| 시나리오 | 판정 구간 평균 지수 | 생산 준비 | 축소를 시작할 발주월 |",
-             "|---|---:|---|---|"]
-    for s in r["scenarios"]:
-        lines.append(f"| {s['label']} | {num(s['window_index'], 3)} | {s['action_now']} | {s.get('reduce_order_from') or '계산 기간에 없음'} |")
+    lines = [judge_overview(r), r["decision"]["basis"]]
     axes = [x for x in r["axes"] if x["status"] == "구분 불가"]
     if axes:
         labels = ", ".join(a["label"] for a in axes)
         dates = sorted({a["distinguishable_from"] for a in axes if a["distinguishable_from"]})
-        lines.append("\n아직 구분되지 않는 가정은 " + labels + "입니다. 판별 가능한 첫 실적 공표월은 " + ", ".join(dates) + "입니다.")
+        lines.append("아직 구분되지 않는 가정은 " + labels + "입니다. 판별 가능한 첫 실적 공표월은 " + ", ".join(dates) + "입니다.")
     lines.append("판정 폭과 일본 내 생산 몫을 바꾸면 결론이 달라질 수 있습니다.")
-    return lines[0] + "\n\n" + "\n".join(lines[1:])
+    return "\n\n".join(lines)
 
 
 def render(name, r):

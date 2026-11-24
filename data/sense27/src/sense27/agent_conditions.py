@@ -15,9 +15,15 @@ class Context:
     replay_start: str | None = None
     replay_end: str | None = None
     judge_as_of: str | None = None
+    last_was_judgment: bool = False
+    band_to_confirm: str | None = None
 
 
 DURATION = r"([+-]?\d+|한|두|세|네)\s*(?:개\s*월|달)"
+LEAD_INPUT = r"(?:(?:발주\s*)?(?:시차|리드\s*타임)|발주가?\s*생산보다)\s*(?:는|은|가|이|을|를|=|:)?\s*" + DURATION
+BAND = r"(?:판[정단]\s*(?:폭|밴드)|band_pct)"
+SHORT_BAND = re.compile(r"(?:그럼\s*)?폭\s*(?:을|은|이)?\s*(?P<value>[+-]?\d+(?:\.\d+)?)\s*(?:%|퍼센트)?\s*"
+                        r"(?:으?로(?:요|\s*(?:바꿔|해)(?:\s*(?:줘|주세요))?)?|이?면(?:요)?)?[?.!\s]*")
 AMOUNT = r"(?<![\w.])([+-]?\d+(?:\.\d+)?)\s*(%|퍼센트|배|개월|달)?"
 MONTH = r"(?:(20\d{2})\s*[-./년]\s*)?(\d{1,2})\s*월"
 _NAMES = {
@@ -27,7 +33,7 @@ _NAMES = {
     "payback_months": r"반납\s*(?:기간|속도)|반동\s*(?:기간|속도)|되돌려\s*주는\s*기간",
     "domestic_share_down": r"줄어드?는\s*물량|줄어들\s*때|줄\s*때|감소분|반동\s*(?:때|구간).{0,8}(?:일본|생산|몫)",
     "domestic_share_up": r"늘어?나는\s*물량|늘어날\s*때|늘\s*때|증가분|늘어난\s*물량",
-    "band_pct": r"판정\s*(?:폭|밴드)|판단\s*폭",
+    "band_pct": BAND,
 }
 _RESTORE = r"원래|되돌|복원|초기화|취소"
 _RATIO = {"remaining_excess_rate", "payback_ratio", "domestic_share_up", "domestic_share_down"}
@@ -44,7 +50,7 @@ def duration(text):
 
 def inputs(q, ctx):
     """발주시차가 명시되거나 바로 앞에서 그 값을 물었을 때만 개월을 발주시차로 해석한다."""
-    lead = re.search(r"(?:시차|리드\s*타임|발주가?\s*생산보다)\s*(?:는|은|가|이|을|를|=|:)?\s*" + DURATION, q)
+    lead = re.search(LEAD_INPUT, q)
     if lead:
         ctx.lead = duration(lead.group())
     elif ctx.pending in ("judge", "tonnes", "replay") and re.fullmatch(DURATION + r"(?:입니다|이에요|예요|로요|로)?[.?!\s]*", q):
@@ -72,6 +78,22 @@ def scenario_in(q, catalog):
         if re.search(pattern, q):
             return next((s["id"] for s in catalog["scenarios"] if s["id"].startswith(prefix + "_")), None)
     return None
+
+
+def _band_amount(clause):
+    # 시차·기준월이 한 문장에 있어도 판정 폭에 붙은 값만 읽는다.
+    before, tail = re.split(BAND, clause, maxsplit=1)
+    tail = re.sub(r"^\s*[은는을를이가=:]?\s*(?:(?:기존|기본|현재)(?:값)?(?:인|의)?\s*)?", "", tail)
+    first = re.match(AMOUNT, tail)
+    if first:
+        target = re.match(r"\s*(?:에서|부터|말고|대신|→|->)\s*", tail[first.end():])
+        if target:
+            value = re.match(AMOUNT, tail[first.end() + target.end():])
+            if not value:
+                raise ValueError("변경할 판정 폭을 숫자로 알려 주세요.")
+            return value
+        return first
+    return re.search(AMOUNT + r"\s*(?:으?로|의)?\s*$", before)
 
 
 def parse_conditions(q, ctx, catalog, year):
@@ -112,7 +134,7 @@ def parse_conditions(q, ctx, catalog, year):
             value = f"{y or year}-{int(m):02d}"
             op = "set"
         else:
-            match = re.search(AMOUNT, clause.replace(name, " "))
+            match = _band_amount(clause) if name == "band_pct" else re.search(AMOUNT, clause.replace(name, " "))
             if not match:
                 if re.search("절반|반으로", clause):
                     op, value = "mult", 0.5
@@ -123,6 +145,8 @@ def parse_conditions(q, ctx, catalog, year):
             else:
                 value = float(match[1])
                 unit = match[2]
+                if name == "band_pct" and unit in ("개월", "달"):
+                    raise ValueError("판정 폭은 퍼센트로 알려 주세요.")
                 op = "mult" if unit == "배" else "set"
                 if unit in ("%", "퍼센트") and name in _RATIO:
                     value /= 100

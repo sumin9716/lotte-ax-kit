@@ -13,7 +13,7 @@ import re
 
 from . import agent_views as view
 from . import series, tools
-from .agent_conditions import Context, inputs, parse_conditions, scenario_in
+from .agent_conditions import BAND, LEAD_INPUT, SHORT_BAND, Context, inputs, parse_conditions, scenario_in
 from .historical_queries import historical_answer
 
 PROMPT = Path(__file__).resolve().parents[2] / "prompts" / "system_prompt.md"
@@ -82,6 +82,9 @@ class Conversation:
             return {"answer": HELP, "trace": [], "provider": "offline", "note": ""}
         turn = Turn()
         working = copy.deepcopy(self.context)
+        # 이전 답변에만 유효한 단서는 이번 입력이 실패해도 다음 턴에 넘기지 않는다.
+        self.context.last_was_judgment = False
+        self.context.band_to_confirm = None
         used, note = "offline", ""
         try:
             answer, allow_model = self._route(q, working, turn)
@@ -99,12 +102,29 @@ class Conversation:
                 # SDK 오류 본문에는 인증 정보가 들어갈 수 있다.
                 note = f"OpenAI에서 유효한 도구 결과를 얻지 못해 오프라인으로 답합니다 ({type(e).__name__})."
         if valid_inputs:
+            working.last_was_judgment = any(t["tool"] == "judge_now" and t["result"].get("decision", {}).get("now")
+                                            for t in turn.trace)
             self.context = working
         self.history.extend([{"role": "user", "content": q}, {"role": "assistant", "content": answer}])
         self.history = self.history[-12:]
         return {"answer": answer, "trace": turn.trace, "provider": used, "note": note}
 
     def _route(self, q, ctx, turn):
+        offered = ctx.band_to_confirm
+        ctx.band_to_confirm = None
+        short_band = SHORT_BAND.fullmatch(q)
+        band_value = short_band["value"] if short_band else None
+        if short_band and not ctx.last_was_judgment:
+            ctx.band_to_confirm = band_value
+            return f"판정 폭을 {band_value}%로 바꾸라는 뜻인가요?", False
+        if offered is not None:
+            if re.fullmatch(r"아니(?:요|에요)?[.!\s]*", q):
+                return "기존 판정 폭을 유지할게요.", False
+            if re.fullmatch(r"(?:네|예|응|맞아(?:요)?|맞습니다)[.!\s]*", q):
+                band_value = offered
+        if band_value is not None:
+            q = f"판정 폭을 {band_value}%로 바꿔 주세요."
+            ctx.pending = None
         if re.search(r"인도(?:\s|의|에서|향)|북미|유럽|미국|업소용|자동차|의료용|주가|투자\s*(?:판단|추천)", q):
             return "현재 분석 범위는 일본 가정용 에어컨과 일본 내 생산에 연동된 ABS 공급 준비입니다.", False
         holidays = [name for name, expression in HOLIDAYS.items() if re.search(expression, q, re.I)]
@@ -236,7 +256,14 @@ class Conversation:
                 text += "\n\n판별 가능한 첫 실적 공표월 · " + ", ".join(dates)
             return text + turn.citations(["E-JP-023", "E-JP-025"]), False
 
-        is_judge = bool(re.search(r"판정|판단|앞당|준비.{0,10}(?:언제|지금|줄|유지)|지금.{0,12}(?:발주|공급|주문)|언제.{0,5}(?:발주|주문)|(?:주문|발주).{0,15}(?:해야|할까|늘릴|줄일|당길|추가|할지)|(?:주문|발주)\s*준비", q)) and not re.search(r"판[정단]\s*폭", q)
+        fit = "시나리오" in q and re.search(r"가까[운울워]|가깝|부합|양립", q)
+        reduction = ctx.last_was_judgment and re.search(r"언제(?:부터)?\s*(?:줄|축소)", q)
+        lead_only = not prior_pending and re.fullmatch(LEAD_INPUT + r"(?:이?면(?:요)?|일\s*때|입니다|이에요|예요)?[?.!\s]*", q)
+        band = re.search(BAND, q)
+        if ctx.last_was_judgment and re.fullmatch(r"(?:그럼\s*)?\d+(?:\.\d+)?\s*%\s*(?:이?면(?:요)?|로)?[?.!\s]*", q):
+            return "어느 가정의 비율인가요? 판정 폭을 바꾸려면 ‘판정 폭’과 적용할 값을 함께 알려 주세요.", False
+        judgment_request = re.search(r"판정|판단|앞당|준비.{0,10}(?:언제|지금|줄|유지)|지금.{0,12}(?:발주|공급|주문)|언제.{0,5}(?:발주|주문)|(?:주문|발주).{0,15}(?:해야|할까|늘릴|줄일|당길|추가|할지)|(?:주문|발주)\s*준비", q)
+        is_judge = bool(fit or reduction or lead_only or (judgment_request and not band))
         is_tonnes = bool(re.search(r"몇\s*톤|톤수|톤으로|대당|kg", q, re.I))
         if prior_pending and (supplied or ctx.lead is not None and re.search(r"^(?:한|두|세|\d)\s*(?:달|개월)", q)):
             is_judge |= prior_pending == "judge"
@@ -244,11 +271,11 @@ class Conversation:
         if re.search(r"(?:ABS|소재|수지)\s*공급.{0,18}(?:줄면|줄어들면|감소하면|늘면|증가하면|변하면)|공급\s*(?:차질|중단|제약|부족)", q):
             raise ValueError("이 전망 도구는 완제품 생산과 그에 연동된 ABS 수요를 계산합니다. 소재 공급 자체의 증감률을 적용하려면 별도 공급량·재고 자료가 필요합니다.")
         is_change = bool(re.search(r"만약|라면|다면|하면|이면|으면|되면|줄면|늘면|지면|맡는|바꾸|바꿔|변경|달라|늘리|줄이|복원|원래|돌려|초기화|취소|=|절반|두\s*배|몇\s*배|\d\s*배로|(?:\d|월|%)\s*(?:으?로|부터)\s*(?:해|설정|$|,)", q))
-        if is_change or any(p["param"] in q for p in catalog["parameters"]):
+        if is_change or band or any(p["param"] in q for p in catalog["parameters"]):
             changes, touched = parse_conditions(q, ctx, catalog, year)
             if touched:
                 ctx.changes = changes
-                is_judge |= bool(re.search(r"판[정단]\s*폭|band_pct", q))
+                is_judge |= bool(band)
                 if not is_judge or not (ctx.judge_as_of or _dated(q, year)):
                     turn.call("list_scenarios")
                 if not is_judge and not is_tonnes:
@@ -260,14 +287,22 @@ class Conversation:
                 raise ValueError("어떤 가정을 얼마로 바꿀까요? 늘어나는 물량과 줄어드는 물량의 일본 내 생산 몫은 따로 입력할 수 있습니다.")
         if is_judge:
             dates = _dated(q, series.ym(max(series.meti("production")))[:4]) if re.search(r"기준|당시|시점|까지|실적", q) else []
-            same_cutoff = (prior_pending == "judge" or is_change or re.search(r"그때|같은\s*시점", q)) and not re.search(r"최신|지금", q)
+            same_cutoff = (prior_pending == "judge" or is_change or band or reduction or re.search(r"그때|같은\s*시점", q)) and not re.search(r"최신|지금", q)
             cutoff = dates[-1] if dates else (ctx.judge_as_of if same_cutoff else None)
             ctx.judge_as_of = cutoff
-            ctx.pending = "judge" if ctx.lead is None else None
-            if ctx.lead is None:
+            ctx.pending = "judge" if ctx.lead is None and not fit else None
+            if ctx.pending:
                 return LEAD_QUESTION, False
             r = turn.call("judge_now", lead_months=ctx.lead, changes=ctx.changes or None, as_of=cutoff)
-            text = turn.answer("judge_now", lead_months=ctx.lead, changes=ctx.changes or None, as_of=cutoff)
+            if fit and "error" not in r:
+                text = view.scenario_fit(r)
+                if judgment_request:
+                    text += "\n\n" + view.judge(r)
+                    ctx.pending = "judge" if ctx.lead is None else None
+            else:
+                text = turn.answer("judge_now", lead_months=ctx.lead, changes=ctx.changes or None, as_of=cutoff)
+            if band_value is not None and r.get("decision", {}).get("now"):
+                text = f"판정 폭을 {band_value}%로 바꿔 다시 계산했어요. " + text
             if "error" not in r and any(c["param"] == "band_pct" for c in ctx.changes):
                 text += "\n\n사용자가 변경한 판정 폭을 적용한 조건부 결론입니다."
             if cutoff:

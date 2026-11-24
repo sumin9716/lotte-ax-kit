@@ -368,3 +368,44 @@ PY
 ```
 
 </details>
+
+## 판정 폭 결정 자료(D-01)
+
+**10%와 15% 모두 실제 급증은 한 번뿐이라 최적 폭을 추정할 수 없다.** 판정 폭은 구매 담당자가 정하며 현재 기본값은 10%다. 표 A는 발주시차 2개월, 2025-09~2026-03의 7회 재생과 2026-09 실적 기준 2026-11 발주를 비교한다.<br>‘일치’는 사전 판정과 목표 3개월의 실제 월별 생산지수 평균에 같은 폭을 적용한 판정이 같은 경우다. 실제 평균이 100+폭 이상이면 앞당김, 100−폭 이하면 축소, 그 사이면 유지다. 폭마다 급증으로 세는 문턱도 달라진다.
+
+| 표 A · 판정 폭 | 5% | 8% | **10%** | 12% | 13% | **15%** | 20% | 25% |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 지금 발주 | 앞당김 | 앞당김 | 앞당김 | 앞당김 | 유지 | 유지 | 유지 | 유지 |
+| 과거 앞당김(회) | 7 | 3 | 1 | 0 | 0 | 0 | 0 | 0 |
+| 그중 맞은 앞당김(회) | 5 | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 그중 헛앞당김(회) | 2 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+| 놓친 급증(회) | 0 | 0 | 1 | 1 | 1 | 1 | 1 | 1 |
+| 전체 판정 일치 | 5/7 | 7/7 | 5/7 | 6/7 | 6/7 | 6/7 | 6/7 | 6/7 |
+
+| 표 B · 11월 발주 | 1개월 · 모든 경로 | 2개월 · 모든 경로 | 3개월 · 수요 유지 / 여름 뒤 긴 반동 | 3개월 · 4월부터 빠른 반동 | 3개월 · 작은 선구매·빠른 반동 |
+|---|---:|---:|---:|---:|---:|
+| 목표 3개월 평균지수 | 111.87 | 112.71 | 108.89 | 106.86 | 108.02 |
+| 앞당김 → 유지 경계 폭(약) | 11.870% | 12.705% | 8.888% | 6.861% | 8.019% |
+
+**롯데 입력** · 실제 소재 발주시차 `____`개월 · 헛앞당김 1회당 한 달 일찍 쌓는 재고의 보유비 `____`원 · 급증을 놓친 1회당 결품·긴급 조달 비용 `____`원. 표 B에서 실제 시차를 고르면 반올림 전 경계 폭까지는 앞당김, 그보다 넓으면 유지다. 표 A의 헛앞당김과 놓친 급증 횟수에 각각 입력한 비용을 곱해 더하고, 어느 폭의 부담이 작은지 비교한다. 실제 시차가 2개월과 다르면 그 시차로 횟수부터 다시 센다.<br>기준선을 바꾸면 두 달 시차에서 10%는 다섯 기준선 모두 앞당김이고, 15%는 유지 2개·앞당김 3개다. [S1 기준선 민감도 표 1과 재현 명령](digest_r1_eng.md#기준선과-가정의-민감도2026-11-24) · `git show 6764e5a:data/sense27/docs/digest_r1_eng.md`
+<details><summary>표 A·B 재현 명령(저장소 루트)</summary>
+
+```bash
+PYTHONPATH=data/sense27/src .venv/bin/python -B -c 'from sense27 import baseline, judge, series
+production, normal = series.meti("production", as_of=(2026, 9)), baseline.monthly("production")
+for width in (5, 8, 10, 12, 13, 15, 20, 25):
+    changes = [{"param": "band_pct", "op": "set", "value": width}]
+    scores = []
+    for origin in series.month_range((2025, 9), (2026, 3)):
+        result = judge.now(2, series.ym(origin), changes)
+        months = [series.shift(series.parse_ym(result["order_month"]), lag) for lag in (2, 3, 4)]
+        actual = sum(100 * production[m] / normal[m[1]] for m in months) / len(months)
+        predicted, observed = result["decision"]["now"], judge._action(actual, 100 + width, 100 - width)
+        advance, surge = predicted == "앞당김", observed == "앞당김"
+        scores.append((advance, advance and surge, advance and not surge, surge and not advance, predicted == observed))
+    print(width, judge.now(2, "2026-09", changes)["decision"]["now"], *map(sum, zip(*scores)))
+for lead in (1, 2, 3):
+    for row in judge.now(lead, "2026-09")["scenarios"]:
+        print(lead, row["label"], "{0:.2f} {1:.3f}%".format(row["window_index"], row["window_index"] - 100))'
+```
+</details>

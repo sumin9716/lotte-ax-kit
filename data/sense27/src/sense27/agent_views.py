@@ -1,0 +1,137 @@
+"""한국어 답변에 표시할 수치와 근거를 도구 반환값에서만 가져온다."""
+from __future__ import annotations
+
+
+def num(x, digits=1):
+    return f"{x:,.{digits}f}".rstrip("0").rstrip(".") if digits else f"{x:,.0f}"
+
+
+def cards(result, claims=True):
+    lines = []
+    kind = {"FACT": "사실", "ESTIMATE": "추정", "ASSUMPTION": "가정"}
+    available = [c for c in result["cards"] if "error" not in c]
+    for card, cite in zip(available, result["citations"]):
+        mark = " · 원문 재확인 전" if card.get("verification") == "snippet_only" else ""
+        if claims:
+            lines.append(f"- {kind[card['kind']]}{mark} · {card['claim_ko']}  \n  {cite}")
+        else:
+            lines.append(f"- {cite}{mark}")
+    return "\n".join(lines) or "해당하는 저장 근거가 없습니다."
+
+
+def observed(r):
+    p, s, inv = r["production"], r["sales"], r["inventory"]
+    text = [
+        f"{p['months'][0]}~{p['months'][-1]} 일본 내 생산지수는 {p['index']}, 제조사 판매지수는 {s['index']}입니다.",
+        f"생산은 {p['reading']}입니다. 평년 범위는 {p['normal_range_index'][0]}~{p['normal_range_index'][1]}입니다. 제조사 판매에는 수입분도 들어갑니다.",
+        f"{inv['month']} 제조사 재고는 당월 판매의 {inv['cover_months']}개월분입니다. {inv['basis']}.",
+    ]
+    imports = r["imports"].get("ytd")
+    if imports:
+        text.append(f"{imports['months'][0]}~{imports['months'][-1]} 완제품 수입은 전년 동기보다 "
+                    f"{num(imports['increase_units'], 0)}대 늘었고 그중 중국산 증가분은 {num(imports['increase_from_china_units'], 0)}대입니다.")
+    return "\n\n".join(text)
+
+
+def imports(r):
+    data = r["imports"]
+    ytd = data.get("ytd")
+    if ytd:
+        return (f"{ytd['months'][0]}~{ytd['months'][-1]} 일본의 완제품 에어컨 수입은 전년 동기보다 "
+                f"{num(ytd['increase_units'], 0)}대 늘었습니다. 그중 중국산 증가분이 {num(ytd['increase_from_china_units'], 0)}대입니다.")
+    return (f"{data['months'][0]}~{data['months'][-1]} 일본의 완제품 수입은 {num(data['sum'], 0)}대입니다. "
+            f"이 기간 중국산 비중은 {data['china_share_pct']}%입니다.")
+
+
+def forecast(r):
+    annual = r["year_total"]
+    lines = [f"{r['scenario']['label']}의 {r['months'][0][:4]}년 일본 내 생산은 {num(annual['production'], 0)}대, "
+             f"평년 대비 지수는 {num(annual['index'], 3)}입니다. 시나리오의 가정은 미검증입니다."]
+    if r.get("abs_tonnes") is not None:
+        lines.append("사용자가 주신 발주시차와 대당 ABS 사용량을 적용한 일본 내 생산 연동 소재량입니다. 회사별 판매량은 공개 자료에 없습니다.")
+    columns = ["발주월·생산월", "해당 월 일본 생산(대)", "생산지수"]
+    if r.get("abs_index") is not None:
+        columns.append("발주월 ABS 지수")
+    if r.get("abs_tonnes") is not None:
+        columns.append("발주월 ABS(톤)")
+    lines.append("| " + " | ".join(columns) + " |\n|" + "---|" * len(columns))
+    for i, month in enumerate(r["months"]):
+        row = [month, num(r["production"][i], 0), num(r["index"][i])]
+        for name in ("abs_index", "abs_tonnes"):
+            if r.get(name) is not None:
+                row.append(num(r[name][i], 2))
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines[:1]) + "\n\n" + "\n".join(lines[1:])
+
+
+def comparison(r):
+    lines = ["시나리오별 연간 일본 내 생산지수입니다. 각 경로의 선구매·반동은 미검증 가정입니다.",
+             "| 시나리오 | 연간 생산지수 | 생산지수가 축소선 아래로 내려가는 첫 달 |",
+             "|---|---:|---|"]
+    for s in r["scenarios"]:
+        month = s.get("first_month_below_band") or "계산 기간에 없음"
+        lines.append(f"| {s['label']} | {num(s['year_total_index'], 3)} | {month} |")
+    return lines[0] + "\n\n" + "\n".join(lines[1:])
+
+
+def judge(r):
+    if r["needs"]:
+        return "소재 발주시차가 필요합니다. 수지 발주가 일본 에어컨 생산보다 몇 달 앞서는지 알려 주세요."
+    lines = [f"생산 실적 {r['as_of']['production']} 기준, {r['order_month']} 발주 판정은 **{r['decision']['now']}**입니다. "
+             f"사용자 발주시차 {r['lead_months']}개월을 적용했습니다. {r['decision']['basis']}",
+             "| 시나리오 | 판정 구간 평균 지수 | 생산 준비 | 축소를 시작할 발주월 |",
+             "|---|---:|---|---|"]
+    for s in r["scenarios"]:
+        lines.append(f"| {s['label']} | {num(s['window_index'], 3)} | {s['action_now']} | {s.get('reduce_order_from') or '계산 기간에 없음'} |")
+    axes = [x for x in r["axes"] if x["status"] == "구분 불가"]
+    if axes:
+        labels = ", ".join(a["label"] for a in axes)
+        dates = sorted({a["distinguishable_from"] for a in axes if a["distinguishable_from"]})
+        lines.append("\n아직 구분되지 않는 가정은 " + labels + "입니다. 판별 가능한 첫 실적 공표월은 " + ", ".join(dates) + "입니다.")
+    lines.append("판정 폭과 일본 내 생산 몫을 바꾸면 결론이 달라질 수 있습니다.")
+    return lines[0] + "\n\n" + "\n".join(lines[1:])
+
+
+def render(name, r):
+    if "error" in r:
+        return f"도구가 계산을 완료하지 못했습니다. {r['error']}"
+    if name in ("get_evidence", "search_evidence"):
+        return cards(r)
+    if name == "observed_signals":
+        return observed(r)
+    if name == "compare_scenarios":
+        return comparison(r)
+    if name == "run_forecast":
+        return forecast(r)
+    if name == "judge_now":
+        return judge(r)
+    if name == "what_if":
+        after = r["after"]
+        lines = [f"{after['scenario']['label']}에서 미검증 가정을 변경한 결과입니다.",
+                 f"기본 시나리오 대비 연간 일본 생산량은 {num(r['delta']['year_total_pct'], 3)}% 달라지고, "
+                 f"변경 후 연간 생산지수는 {num(after['year_total']['index'], 3)}입니다."]
+        labels = {p["param"]: p["label"] for p in after["assumptions"]}
+        lines += [f"- {labels.get(c['param'], c['param'])} · {c['before']} → {c['after']}" for c in r["changed"]]
+        if not r["changed"]:
+            lines.append("해당 시나리오의 기본 가정으로 돌아왔습니다.")
+        return "\n\n".join(lines[:2]) + "\n\n" + "\n".join(lines[2:])
+    if name == "judge_replay":
+        return "실적 기준월별 발주 판단입니다. 각 행은 해당 시점까지의 관측으로 계산했습니다.\n\n" + "\n".join(
+            f"- {s['as_of']} · 생산지수 {s['production_index']} ({s['reading']}) · {s['decision']}" for s in r["steps"])
+    if name == "lookup_series":
+        lines = [f"{r['label']} · {r.get('partner') or ''} {r['caution']}"]
+        lines += [f"- {row['month']} · {num(row['value'], 2)}{r['unit']}" for row in r["rows"]]
+        if not r["rows"]:
+            if r.get("first_month") and r.get("last_month"):
+                lines.append(f"해당 기간 값이 없습니다. 보유 기간은 {r['first_month']}~{r['last_month']}입니다.")
+            else:
+                lines.append("해당 귀속월까지 집계된 자료가 없습니다.")
+        return "\n".join(lines + r.get("citations", []))
+    if name == "calendar_events":
+        return "\n".join(f"- {e['name']} · {e['start']}~{e['end']} · " +
+                         ("미검증 일정" if not e["verified"] else "확인된 일정") for e in r["events"]) or "해당 일정이 없습니다."
+    if name == "list_scenarios":
+        lines = [f"- {s['id']} · {s['label']}" for s in r["scenarios"]]
+        lines += [f"- {p['label']} ({p['param']}) · 기본 {p['default']} · 범위 {p['range']} · 미검증 가정" for p in r["parameters"]]
+        return "\n".join(lines)
+    raise ValueError(f"표시할 수 없는 도구 {name}")

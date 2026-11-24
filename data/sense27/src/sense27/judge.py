@@ -31,21 +31,23 @@ def _order_windows(path: dict | None, order_month: str, lead_months: int | None,
     """발주 달에 시차를 더한 달부터 연속된 세 달이 있는 경우만 평균을 낸다."""
     advance_threshold = 100 + band_pct
     reduce_threshold = 100 - band_pct
+    months = path["months"] if path is not None else []
     result = {"band_pct": band_pct, "advance_threshold": advance_threshold, "reduce_threshold": reduce_threshold,
-              "action_now": None, "window_index": None, "reduce_order_from": None}
+              "action_now": None, "window_index": None, "reduce_order_from": None,
+              "path_end": months[-1] if months else None, "reduce_checked_until": None}
     if path is None or lead_months is None:
         return result
-    for i, production_month in enumerate(path["months"][:-2]):
+    for i, production_month in enumerate(months[:-2]):
         order = _later(production_month, -lead_months)
         if order < order_month:
             continue
         mean = sum(path["index"][i:i + 3]) / 3
         action = _action(mean, advance_threshold, reduce_threshold)
+        result["reduce_checked_until"] = order
         if order == order_month:
             result.update(action_now=action, window_index=mean)
-        if action == ACTIONS[2]:
+        if action == ACTIONS[2] and result["reduce_order_from"] is None:
             result["reduce_order_from"] = order
-            break
     return result
 
 
@@ -83,7 +85,10 @@ def now(lead_months: int | None = None, as_of: str | None = None, changes: list[
                            "advance_threshold": '앞당김' 기준 지수(100 + band_pct 이상),
                            "reduce_threshold": '축소' 기준 지수(100 - band_pct 이하),
                            "action_now": ACTIONS 중 하나 또는 None, "window_index": 판정에 쓴 3개월 평균 ABS 지수 또는 None,
-                           "reduce_order_from": '축소'가 처음 나오는 발주 달 또는 None}]
+                           "reduce_order_from": '축소'가 처음 나오는 발주 달 또는 None,
+                           "path_end": 생산 경로의 마지막 달(YYYY-MM). 경로가 없으면 None,
+                           "reduce_checked_until": 연속 세 달의 생산지수로 축소 여부를 검사한 마지막 발주 달(YYYY-MM).
+                              발주시차가 없거나 검사할 구간이 없으면 None}]
       indistinguishable  지금 실적으로 서로 구분되지 않는 시나리오 id 묶음의 리스트 [[id, id, ...], ...]
       distinguishable_from  [{"pair": [id, id], "first_diff_month": 두 경로가 판정 폭 넘게 벌어지는 첫 달,
                               "data_available": 그 달 생산 실적이 공표되는 달}]

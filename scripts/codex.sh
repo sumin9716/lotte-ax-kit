@@ -4,9 +4,17 @@
 #   bash scripts/codex.sh adversarial-review --background "미래 정보 누출 관점으로 봐줘"
 #   bash scripts/codex.sh task "조사만: 실패하는 테스트 원인"      # 기본은 읽기 전용, 고치려면 --write (Codex 작업 폴더에서만, 폴더당 1개)
 #   동시에 최대 6개(고치기 3 + 리뷰·조사 3). 남은 메모리가 1GB보다 적으면 새 작업을 막는다.
-#   bash scripts/codex.sh status | result | cancel
+#   bash scripts/codex.sh --slot 2 task --write --background "..."   # Codex 작업 폴더 2에서 고치기(1·2·3)
+#   bash scripts/codex.sh status | result | cancel   (작업 폴더 것은 --slot N status)
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# --slot N: Codex 작업 폴더 N(1=lotte-ax-kit-codex, 2=-codex2, 3=-codex3)에서 실행(리드가 cd 없이 부를 수 있게)
+if [ "${1:-}" = --slot ]; then
+  case "${2:-}" in 1) SFX="" ;; 2|3) SFX="$2" ;; *) echo "--slot 은 1·2·3 중 하나예요"; exit 1 ;; esac
+  W="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"; W="$(dirname "$W")/lotte-ax-kit-codex$SFX"
+  [ -d "$W" ] || { echo "Codex 작업 폴더가 없어요: bash scripts/worktree.sh"; exit 1; }
+  cd "$W"; shift 2
+fi
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}
 C=$(ls -d "$HOME"/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs 2>/dev/null | sort -V | tail -1)
 [ -n "$C" ] || { echo "Codex 플러그인이 없어요: bash scripts/connect_codex.sh --install"; exit 1; }

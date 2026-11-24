@@ -30,6 +30,7 @@ TOOL_NAMES = {
     "list_scenarios": "시나리오와 가정 조회", "run_forecast": "생산 전망 계산",
     "compare_scenarios": "시나리오 비교", "what_if": "조건 변경 계산",
     "judge_now": "공급 준비 판단", "judge_replay": "과거 판단 재생",
+    "forecast.path": "생산 경로의 계산 월 조회",
     "search_evidence": "근거 검색", "get_evidence": "근거 원문 정보 조회",
     "calendar_events": "시장 일정 조회",
 }
@@ -99,7 +100,7 @@ def market_snapshot():
             citations.extend(series_citations(data))
         plot_monthly(months, lines, "대", "market-history")
         for citation in dict.fromkeys(citations):
-            st.caption(citation)
+            st.caption(answer_markdown(citation))
 
 
 def series_citations(result):
@@ -121,9 +122,8 @@ def literal(value):
     return re.sub(r"([\\~$`*_\[\]<>|])", r"\\\1", value)
 
 
-def answer_markdown(text, cards):
-    # 완성된 답변에는 표·강조·원문 링크와 카드 원문이 함께 있다. 원문 필드만
-    # 한 번 치환해 명시적 링크의 주소와 앱이 만든 마크다운을 보존한다.
+def answer_markdown(text, cards=()):
+    """카드 원문과 생성한 문장의 범위를 이스케이프하고 표·강조·원문 링크를 보존한다."""
     replacements = {}
     for card in cards:
         for field in ("claim_ko", "period", "notes", "source_title", "publisher"):
@@ -132,11 +132,20 @@ def answer_markdown(text, cards):
                 escaped = literal(source)
                 if escaped != source:
                     replacements[source] = escaped
-    if not replacements:
+    if not replacements and "~" not in text:
         return text
-    tokens = sorted(replacements, key=len, reverse=True)
-    pattern = r"https?://[^\s>]+" + "|" + "|".join(re.escape(t) for t in tokens)
-    return re.sub(pattern, lambda m: replacements.get(m[0], m[0]), text)
+    tokens = [r"https?://[^\s<>]+", *map(re.escape, sorted(replacements, key=len, reverse=True)),
+              r"(?<!\\)(?:\\\\)*~"]
+
+    def escape(match):
+        token = match[0]
+        if token.startswith(("http://", "https://")):
+            return token.replace("~", "%7E")
+        if token in replacements:
+            return replacements[token]
+        return token[:-1] + r"\~"   # 이미 홀수 개의 역슬래시로 이스케이프된 ~는 매치되지 않는다.
+
+    return re.sub("|".join(tokens), escape, text)
 
 
 def show_source(card):
@@ -148,7 +157,8 @@ def show_source(card):
         href = quote(url, safe=":/?=&%+#")
         title = f"[{title}](<{href}>)"
     publication = card.get("published") or "게시일 미확인"
-    st.caption(f"{card['id']} · {literal(card['publisher'])} · {publication} · {VERIFICATION.get(card['verification'], card['verification'])}  \n{title}")
+    st.caption(answer_markdown(f"{card['id']} · {literal(card['publisher'])} · {publication} · "
+                               f"{VERIFICATION.get(card['verification'], card['verification'])}  \n{title}"))
 
 
 def evidence_for_turn(trace):
@@ -185,14 +195,14 @@ def result_chart(tool, result, key, forecasts):
                 st.dataframe(rows, hide_index=True, **TABLE_WIDTH)
     elif tool == "what_if":
         before, after = result["before"], result["after"]
-        st.markdown(f"**{after['scenario']['label']} · 조건 변경 전후 생산 지수** · 평년 동월 = 100")
+        st.markdown(f"**{literal(after['scenario']['label'])} · 조건 변경 전후 생산 지수** · 평년 동월 = 100")
         plot_monthly(after["months"], {"변경 전": before["index"], "변경 후": after["index"]}, "생산 지수", key)
     elif tool == "run_forecast":
         if len(forecasts) > 1:
             st.markdown("**시나리오별 일본 내 생산량**")
             plot_monthly(result["months"], {name: path["production"] for name, path in forecasts.items()}, "대", key)
         else:
-            st.markdown(f"**{result['scenario']['label']}** · 평년 동월 = 100")
+            st.markdown(f"**{literal(result['scenario']['label'])}** · 평년 동월 = 100")
             plot_monthly(result["months"], {"일본 내 생산": result["index"]}, "생산 지수", key)
     elif tool == "judge_replay":
         st.dataframe([{"실적 기준월": s["as_of"], "발주월": s["order_month"], "생산 지수": s["production_index"],
@@ -214,7 +224,10 @@ def render_turn(turn, number):
         judge_call = next((c for c in trace if c["tool"] == "judge_now" and "error" not in c["result"]), None)
         judgment = judge_call["result"] if judge_call else None
         overview = agent_views.judge_overview(judgment) if judgment and judgment["decision"]["now"] else ""
-        if overview and overview in answer:
+        if reply.get("preview"):
+            detail_text = answer.removeprefix(reply["preview"]).strip()
+            answer = reply["preview"]
+        elif overview and overview in answer:
             prefix, _, detail_text = answer.partition(overview)
             user_band = any(c["param"] == "band_pct" for c in judge_call["args"].get("changes", []))
             answer = prefix + agent_views.judge_overview(judgment, user_band=user_band)
@@ -225,7 +238,7 @@ def render_turn(turn, number):
                 answer = agent_views.cards({"cards": cards[:2], "citations": evidence["citations"][:2]})
         st.markdown(answer_markdown(answer, cards))
         if reply.get("note"):
-            st.caption(reply["note"])
+            st.caption(answer_markdown(reply["note"]))
         charts = ("compare_scenarios", "what_if", "run_forecast", "judge_replay")
         changes = {c["result"]["after"]["scenario"]["label"]: c for c in trace
                    if c["tool"] == "what_if" and "after" in c["result"]}
@@ -266,7 +279,7 @@ def render_turn(turn, number):
                     st.markdown(answer_markdown(detail_text, cards))
                 if judgment:
                     if overview and overview not in reply["answer"]:
-                        st.markdown(overview)
+                        st.markdown(answer_markdown(overview))
                     st.markdown("**가정별 판별 상태**")
                     st.dataframe([{"가정": a["label"], "판별 상태": a["status"],
                                    "구분 가능 시점": a["distinguishable_from"] or (
@@ -283,12 +296,39 @@ def render_turn(turn, number):
                             st.caption(f"자료 기간  {literal(card['period'])}")
                     show_source(card)
                 for citation in citations:
-                    st.caption(citation)
+                    st.caption(answer_markdown(citation))
         if trace:
             with st.expander(f"도구 호출 {len(trace)}회"):
                 for call in trace:
                     st.markdown(f"**{TOOL_NAMES.get(call['tool'], call['tool'])}**")
                     st.json({"도구": call["tool"], "입력": call["args"], "출력": call["result"]}, expanded=False)
+
+
+def start_at_question(session_key, number):
+    view = (session_key, number)
+    previous, revision = st.session_state.get("sense27_displayed_answer", (None, 0))
+    if previous == view:
+        return
+    revision += 1
+    st.session_state["sense27_displayed_answer"] = (view, revision)
+    inline_script = "unsafe_allow_javascript" in signature(st.html).parameters
+    document = "document" if inline_script else "window.parent.document"
+    # 같은 위치의 컴포넌트를 재사용해도 답변 전환마다 한 번만 실행한다.
+    # 사용자 질문·답변은 스크립트에 삽입하지 않는다.
+    script = f"""<script data-answer-view="{revision}">
+        requestAnimationFrame(() => {{
+            try {{
+                const page = {document};
+                const main = page.querySelector('[data-testid="stMain"], section.main') || page.scrollingElement;
+                if (main) main.scrollTo({{top: 0, behavior: 'instant'}});
+            }} catch {{ /* 구버전의 임베드가 상위 문서 접근을 제한할 수 있다. */ }}
+        }});
+    </script>"""
+    if inline_script:
+        st.html(script, unsafe_allow_javascript=True)
+    else:
+        from streamlit.components.v1 import html
+        html(script, height=0)
 
 
 def main():
@@ -314,7 +354,10 @@ def main():
         provider = "openai" if mode == "OpenAI" else "offline"
         sessions[session_key] = {"agent": Conversation(provider=provider, model=model), "turns": []}
     session = sessions[session_key]
-    question = st.chat_input("시장 신호, 반동 시나리오, 공급 준비 시점을 물어보세요.")
+    # 기본 위치의 chat_input은 본문을 대화 끝으로 자동 스크롤한다.
+    # 하단 영역을 직접 지정하면 입력창 위치를 유지하면서 본문을 독립적으로 읽을 수 있다.
+    input_bar = st.bottom if hasattr(st, "bottom") else st.container()
+    question = input_bar.chat_input("시장 신호, 반동 시나리오, 공급 준비 시점을 물어보세요.")
     question = preset or question
     if question:
         turn = {"question": question}
@@ -327,6 +370,7 @@ def main():
         session["turns"].append(turn)
     turns = session["turns"]
     if not turns:
+        st.session_state.pop("sense27_displayed_answer", None)
         st.caption("2027 수요 전망  /  일본 가정용 에어컨")
         st.title("에어컨 수요와 ABS 공급")
         market_snapshot()
@@ -341,6 +385,7 @@ def main():
                                       help="이전 답변을 다시 볼 수 있어요. 새 질문은 가장 최근 대화의 조건을 이어받아요.")
     with st.container(key=f"answer-turn-{number}"):
         render_turn(turns[number], number)
+    start_at_question(session_key, number)
 
 
 if __name__ == "__main__":

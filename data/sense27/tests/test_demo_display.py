@@ -1,6 +1,8 @@
-"""오프라인 판정 화면의 대화, 수치 표시와 근거 링크를 검사한다."""
+"""오프라인 화면의 대화, 수치 표시와 근거 링크를 검사한다."""
+import json
 import re
 from pathlib import Path
+from urllib.parse import unquote
 
 from streamlit.testing.v1 import AppTest
 
@@ -20,6 +22,43 @@ def ask(app, question):
     app.chat_input[0].set_value(question).run()
     assert not app.exception and not app.error
     return app.chat_message[-1]
+
+
+def check_display_ranges(message):
+    for element in [*message.markdown, *message.caption]:
+        assert not re.search(r"(?<!\\)(?:\\\\)*~", element.value), element.value
+
+
+def test_sidebar_answers_use_literal_ranges():
+    app = AppTest.from_file(str(APP)).run()
+    for label in ("최근 시장 신호", "시나리오별 생산 전망", "ABS 공급 준비 시점", "판단의 반대 근거"):
+        next(b for b in app.sidebar.button if b.label == label).click().run()
+        assert not app.exception and not app.error
+        message = app.chat_message[-1]
+        check_display_ranges(message)
+        if label == "최근 시장 신호":
+            for span in (r"2026-07\~2026-09", r"87.8\~122.0", r"2026-01\~2026-09"):
+                assert span in message.markdown[0].value
+
+
+def test_presentation_qa_answers_use_literal_ranges():
+    doc = (APP.parents[1] / "docs/05_시연_발표.md").read_text(encoding="utf-8")
+    section = doc.split("\n## 2. ", 1)[1].split("\n## ", 1)[0]
+    rows = [row.split("|")[1:3] for row in section.splitlines() if row.startswith("| ")][1:]
+    assert rows
+    app = AppTest.from_file(str(APP)).run()
+    for order, question in rows:
+        if order.strip() == "4":
+            next(b for b in app.sidebar.button if b.label == "새 대화").click().run()
+        for turn in question.strip().split(" → "):
+            check_display_ranges(ask(app, turn))
+
+
+def test_two_generated_ranges_in_one_paragraph_are_escaped_once(monkeypatch):
+    monkeypatch.setattr(agent_views, "observed", lambda _: r"범위 1~2, 3~4와 이미 표시한 5\~6, 역슬래시 \\~.")
+    msg = ask(AppTest.from_file(str(APP)).run(), "최근 시장 상태는?")
+    assert msg.markdown[0].value.startswith(r"범위 1\~2, 3\~4와 이미 표시한 5\~6, 역슬래시 \\\~.")
+    check_display_ranges(msg)
 
 
 def test_all_evidence_cards_have_literal_ranges_in_answer_and_sources():
@@ -45,7 +84,7 @@ def test_card_markdown_symbols_are_literal_and_source_link_survives(monkeypatch)
     for field, label in (("claim_ko", "주장"), ("period", "기간"), ("notes", "해설"),
                          ("source_title", "제목"), ("publisher", "발행처")):
         card[field] = f"{label} {raw}"
-    card["url"] = "https://example.org/a_b?x=1&y=2"
+    card["url"] = "https://example.org/~source/a_b?x=1&y=2"
     monkeypatch.setattr(evidence, "load_evidence", lambda: cards)
     msg = ask(AppTest.from_file(str(APP)).run(), "다이킨도 2027년 반동을 예상하나요?")
     answer = msg.markdown[0].value
@@ -55,7 +94,10 @@ def test_card_markdown_symbols_are_literal_and_source_link_survives(monkeypatch)
     assert any("주장 " + literal in m.value for m in panel.markdown)
     for label in ("기간", "제목", "발행처"):
         assert any(f"{label} {literal}" in c.value for c in panel.caption)
-    assert f"[원문](<{card['url']}>)" in answer
+    targets = re.findall(r"\[원문\]\(<([^>]+)>\)", answer)
+    assert card["url"] in [unquote(target) for target in targets]
+    assert any(f"(<{card['url'].replace('~', '%7E')}>)" in c.value for c in panel.caption)
+    check_display_ranges(msg)
 
 
 def test_demo_preview_history_sidebar_and_reset():
@@ -100,6 +142,105 @@ def test_index_display_keeps_decision_when_rounding_meets_threshold():
     assert body.count("| 110.0 | 유지 | 계산 기간에 없음 |") == len(result["scenarios"])
     assert "반올림 전" in body
     assert result["scenarios"][0]["window_index"] == 109.96
+
+
+def test_followups_show_one_table_and_keep_evidence_collapsed():
+    app = AppTest.from_file(str(APP)).run()
+    ask(app, QUESTIONS[0])
+    for question, first_line, table, row in [
+        ("축소는 언제부터?", "2027-03", "| 시나리오 | 축소 시작 발주월 |", "| 4월부터 빠른 반동 | 2027-03 |"),
+        ("어느 시나리오가 맞나요?", "구분할 수 없", "| 가정 | 현재 판별 상태 |", "| 반동이 시작되는 달 | 구분 불가 | 2027-06 |"),
+    ]:
+        msg = ask(app, question)
+        body = msg.markdown[0].value
+        assert first_line in body.splitlines()[0]
+        assert table in body and row in body and body.count("\n|---") == 1
+        assert "2027-06" in body and "반대 근거" not in body
+        assert len(app.chat_message) == 2 and all(not panel.proto.expanded for panel in msg.expander)
+        evidence = next(panel for panel in msg.expander if "출처" in panel.label)
+        assert any("E-JP-" in caption.value for caption in evidence.caption)
+
+
+def test_demo_reduction_after_evidence_and_after_new_chat():
+    app = AppTest.from_file(str(APP)).run()
+    for question in QUESTIONS:
+        ask(app, question)
+    text = ask(app, "그럼 언제부터 줄여야 하나요?").markdown[0].value
+    assert text.count("| 계산 기간에 없음 |") == 4 and "사용자가 변경한 판정 폭" in text
+    assert "2028-03" in text and "2027-11" in text
+    next(b for b in app.sidebar.button if b.label == "새 대화").click().run()
+    assert "발주시차가 필요" in ask(app, "그럼 언제부터 줄여야 하나요?").markdown[0].value
+    text = ask(app, "두 달").markdown[0].value
+    assert "| 4월부터 빠른 반동 | 2027-03 |" in text and "사용자가 변경한 판정 폭" not in text
+
+
+def test_start_at_question_on_input_preset_history_and_reset():
+    app = AppTest.from_file(str(APP)).run()
+
+    def scroll_scripts():
+        bodies = [e.proto.body for e in app.get("html")] + [e.proto.srcdoc for e in app.get("iframe")]
+        return [body for body in bodies if "data-answer-view" in body]
+
+    mode = app.chat_input[0].proto
+    if hasattr(mode, "is_auto_positioned_at_bottom"):
+        assert not mode.is_auto_positioned_at_bottom
+    assert not scroll_scripts()
+    ask(app, "이 전망의 과거 정확도는 어느 정도예요?")
+    typed, = scroll_scripts()
+    next(b for b in app.button if b.label == "시나리오별 생산 전망").click().run()
+    preset, = scroll_scripts()
+    history = next(w for w in app.sidebar.selectbox if w.label == "대화 기록")
+    history.set_value(0).run()
+    previous, = scroll_scripts()
+    assert len({typed, preset, previous}) == 3
+    assert "과거 정확도" in app.chat_message[0].markdown[0].value
+    app.run()
+    assert not scroll_scripts()   # 같은 답변에서 다른 위젯이 갱신되어도 읽던 위치를 유지한다.
+    next(b for b in app.button if b.label == "새 대화").click().run()
+    assert not app.chat_message and not scroll_scripts()
+    ask(app, "파나소닉 광저우의 구매 창구는 어디인가요?")
+    assert len(scroll_scripts()) == 1
+
+
+def test_annual_indices_and_signed_change_on_screen_match_raw_tools():
+    app = AppTest.from_file(str(APP)).run()
+    msg = ask(app, "2027년 일본 내 생산은 어떻게 될까요?")
+    for row in tools.compare_scenarios()["scenarios"]:
+        assert f"| {row['label']} | {row['year_total_index']:.2f} |" in msg.markdown[0].value
+    msg = ask(app, "빠른 반동 시나리오의 반동이 4월에서 7월로 늦어지면?")
+    calls = [json.loads(e.value) if isinstance(e.value, str) else e.value for e in msg.json]
+    call = next(c for c in calls if c["도구"] == "what_if")
+    raw = tools.what_if(**call["입력"])
+    assert call["출력"] == raw
+    first = msg.markdown[0].value.split("\n\n")[0]
+    assert "4월에서 7월로 늦추면" in first and "미검증 가정" in first
+    assert f"{raw['before']['year_total']['index']:.2f}에서 {raw['after']['year_total']['index']:.2f}으로 바뀌고" in first
+    assert f"{raw['delta']['year_total_pct']:+.2f}% 늘어요" in first
+
+
+def test_single_and_annual_forecasts_keep_two_decimals_even_for_whole_indices():
+    result = tools.run_forecast("B_fast_from_april")
+    result["year_total"]["index"] = 100.0
+    assert "100.00" in agent_views.forecast(result).splitlines()[0]
+    assert "| 100.00 |" in agent_views.annual_units([result])
+    cut = tools.what_if("B_fast_from_april", [{"param": "payback_ratio", "op": "set", "value": 1}])
+    pct = cut["delta"]["year_total_pct"]
+    assert pct < 0 and f"줄어요({pct:+.2f}%)" in agent_views.render("what_if", cut).split("\n\n")[0]
+
+
+def test_multiple_changed_assumptions_and_unchanged_production():
+    changed = tools.what_if("B_fast_from_april", [
+        {"param": "rebound_start", "op": "set", "value": "2027-07"},
+        {"param": "payback_ratio", "op": "set", "value": 0.9},
+    ])
+    summary, items = agent_views.what_if(changed).split("\n\n")
+    assert "미검증 가정" in summary and f"{changed['delta']['year_total_pct']:+.2f}% 늘어요" in summary
+    assert items.splitlines() == ["- 반동이 시작되는 달 · 2027년 4월 → 7월", "- 초과분 중 선구매 비율 · 70% → 90%"]
+    earlier = tools.what_if("C_late_and_long", [{"param": "rebound_start", "op": "set", "value": "2027-04"}])
+    assert "7월에서 4월로 앞당기면" in agent_views.what_if(earlier)
+    unchanged = tools.what_if("B_fast_from_april", [{"param": "band_pct", "op": "set", "value": 15}])
+    text = agent_views.what_if(unchanged)
+    assert "10%에서 15%로 바꾸면" in text and "그대로예요(변화율 0.00%)" in text
 
 
 def test_different_scenario_bands_are_shown_in_rows():

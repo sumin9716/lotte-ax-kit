@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import re
 
+from . import scenarios
+
 
 @dataclass
 class Context:
@@ -22,7 +24,7 @@ class Context:
 DURATION = r"([+-]?\d+|한|두|세|네)\s*(?:개\s*월|달)"
 LEAD_INPUT = r"(?:(?:발주\s*)?(?:시차|리드\s*타임)|발주가?\s*생산보다)\s*(?:는|은|가|이|을|를|=|:)?\s*" + DURATION
 BAND = r"(?:판[정단]\s*(?:폭|밴드)|band_pct)"
-SHORT_BAND = re.compile(r"(?:그럼\s*)?폭\s*(?:을|은|이)?\s*(?P<value>[+-]?\d+(?:\.\d+)?)\s*(?:%|퍼센트)?\s*"
+SHORT_BAND = re.compile(r"(?:그럼\s*)?폭\s*(?:을|은|이)?\s*(?P<value>[+-]?\d+(?:[.,]+\d+)*)\s*(?:%|퍼센트)?\s*"
                         r"(?:으?로(?:요|\s*(?:바꿔|해)(?:\s*(?:줘|주세요))?)?|이?면(?:요)?)?[?.!\s]*")
 AMOUNT = r"(?<![\w.])([+-]?\d+(?:\.\d+)?)\s*(%|퍼센트|배|개월|달)?"
 MONTH = r"(?:(20\d{2})\s*[-./년]\s*)?(\d{1,2})\s*월"
@@ -36,7 +38,7 @@ _NAMES = {
     "band_pct": BAND,
 }
 _RESTORE = r"원래|되돌|복원|초기화|취소"
-_RATIO = {"remaining_excess_rate", "payback_ratio", "domestic_share_up", "domestic_share_down"}
+RATIO_PARAMS = {"remaining_excess_rate", "payback_ratio", "domestic_share_up", "domestic_share_down"}
 
 
 def duration(text):
@@ -51,10 +53,10 @@ def duration(text):
 def inputs(q, ctx):
     """발주시차가 명시되거나 바로 앞에서 그 값을 물었을 때만 개월을 발주시차로 해석한다."""
     lead = re.search(LEAD_INPUT, q)
+    if not lead and ctx.pending in ("judge", "reduction", "tonnes", "replay"):
+        lead = re.fullmatch(DURATION + r"(?:입니다|이에요|예요|로요|로)?[.?!\s]*", q)
     if lead:
         ctx.lead = duration(lead.group())
-    elif ctx.pending in ("judge", "tonnes", "replay") and re.fullmatch(DURATION + r"(?:입니다|이에요|예요|로요|로)?[.?!\s]*", q):
-        ctx.lead = duration(q)
     qty = re.search(r"(?:대당|한\s*대(?:당|에)|1\s*대(?:당|에))\s*(?:ABS\s*)?(?:(?:사용량|투입량|중량)\s*(?:은|는|을|이|=|:)?\s*)?([+-]?\d+(?:\.\d+)?)\s*(kg|킬로그램|키로그램|g|그램|톤|t|[a-zA-Z]+)?", q, re.I)
     if qty:
         unit = (qty[2] or "").lower()
@@ -64,7 +66,7 @@ def inputs(q, ctx):
         ctx.kg = float(qty[1]) * scales[unit]
     elif re.search(r"대당.{0,18}\d", q):
         raise ValueError("대당 ABS 사용량과 단위를 알려 주세요. 예를 들어 ‘대당 3kg’처럼 입력할 수 있습니다.")
-    return bool(lead or qty)
+    return bool(lead), bool(qty)
 
 
 def scenario_in(q, catalog):
@@ -96,13 +98,28 @@ def _band_amount(clause):
     return re.search(AMOUNT + r"\s*(?:으?로|의)?\s*$", before)
 
 
+def normalize_number_commas(text):
+    """조건절을 나누기 전에 숫자 안의 천 단위 쉼표를 읽는다."""
+    def ungroup(match):
+        number = match.group()
+        if "," not in number:
+            return number
+        if not re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", number):
+            raise ValueError(f"‘{number}’의 쉼표 위치를 확인해 주세요. 천 단위는 세 자리씩 묶고 소수점은 점(.)으로 써 주세요.")
+        return number.replace(",", "")
+
+    return re.sub(r"\d+(?:[.,]+\d+)+", ungroup, text)
+
+
 def parse_conditions(q, ctx, catalog, year):
     """가정을 매번 새로 평가한다. set은 기존 같은 축을 교체하고 mult는 이전 상태에 누적된다."""
-    known = {p["param"] for p in catalog["parameters"]}
+    known = {p["param"]: p for p in catalog["parameters"]}
     previous = list(ctx.changes)
     new = list(ctx.changes)
     touched = False
     # 쉼표 외에 한국어 접속 어미로 연결한 복수 조건도 분리한다.
+    if re.search(BAND, q):
+        q = normalize_number_commas(q)
     clauses = re.split(r"[,;\n]|(?:이고|시작하고|이고서|그리고|하고\s+|이면서|이거나|하며)\s*", q)
     for clause in clauses:
         names = [n for n, pattern in _NAMES.items() if n in known and
@@ -148,7 +165,7 @@ def parse_conditions(q, ctx, catalog, year):
                 if name == "band_pct" and unit in ("개월", "달"):
                     raise ValueError("판정 폭은 퍼센트로 알려 주세요.")
                 op = "mult" if unit == "배" else "set"
-                if unit in ("%", "퍼센트") and name in _RATIO:
+                if unit in ("%", "퍼센트") and name in RATIO_PARAMS:
                     value /= 100
                 if name == "payback_months" and op == "set":
                     if not value.is_integer():
@@ -158,4 +175,14 @@ def parse_conditions(q, ctx, catalog, year):
             new = [c for c in new if c["param"] != name]
         new.append({"param": name, "op": op, "value": value})
         touched = True
+    band_changes = [change for change in new if change["param"] == "band_pct"]
+    if touched and band_changes:
+        # 발주시차를 기다리는 동안에도 실제 판정과 같은 시나리오별 범위 검사를 거친 값만 보관한다.
+        doc = {"parameters": known, "scenarios": catalog["scenarios"]}
+        try:
+            for scenario in doc["scenarios"]:
+                scenarios.effective_params(scenario["id"], band_changes, doc)
+        except scenarios.ScenarioError as exc:
+            reason = str(exc).replace("'band_pct'", "판정 폭(%)")
+            raise scenarios.ScenarioError(f"{reason}. 범위 안의 판정 폭을 다시 알려 주세요.") from exc
     return new, touched

@@ -72,6 +72,60 @@ def grade_turn(case_data):
     return grade
 
 
+def evaluate_replies(case_data, case_id, overrides, dispatch=tools.dispatch):
+    """지정 턴만 계약 응답으로 대체하고, 실제 문항과 나머지 오프라인 대화는 그대로 채점한다."""
+    cases, known = case_data
+    case = cases[case_id]
+    turns = iter(range(1, len(case["turns"]) + 1))
+    chat = Conversation(provider="offline")
+
+    def ask(question):
+        turn = next(turns)
+        if turn in overrides:
+            return overrides[turn]
+        reply = chat.ask(question)
+        if dispatch is not tools.dispatch:
+            for call in reply["trace"]:
+                if call["tool"] == "judge_now":
+                    call["result"] = dispatch("judge_now", call["args"])
+        return reply
+
+    return grader["evaluate_case"](case, SimpleNamespace(ask=ask), known, dispatch=dispatch)
+
+
+def tool_reply(answer, tool=None, args=None, dispatch=tools.dispatch):
+    trace = [] if tool is None else [{"tool": tool, "args": args, "result": dispatch(tool, args)}]
+    return {"answer": answer, "trace": trace, "provider": "offline"}
+
+
+# 독립 명세 표. 테스트용 도구 사본에만 D-10 필드를 추가한다.
+CHECKED_UNTIL = {0: "2028-01", 1: "2027-12", 2: "2027-11", 3: "2027-10"}
+
+
+def spec_dispatch(tool, args):
+    result = tools.dispatch(tool, args)
+    if tool == "judge_now" and "scenarios" in result:
+        for row in result["scenarios"]:
+            missing = "remaining_excess_rate" in result["needs"]
+            row.setdefault("path_end", None if missing else "2028-03")
+            row.setdefault("reduce_checked_until", None if missing else CHECKED_UNTIL.get(args.get("lead_months")))
+    return result
+
+
+def schedule_reply(lead, band=None):
+    args = {"lead_months": lead}
+    if band is not None:
+        args["changes"] = [{"param": "band_pct", "op": "set", "value": band}]
+    reply = tool_reply("", "judge_now", args, spec_dispatch)
+    rows = reply["trace"][0]["result"]["scenarios"]
+    lines = ["네 시나리오는 아직 구분할 수 없어요. 첫 실적 공표월은 2027-06이에요.",
+             "생산 경로는 2028-03까지이고 마지막으로 검사할 수 있는 발주월은 " + CHECKED_UNTIL[lead] + "이에요.",
+             "| 시나리오 | 축소 시작 발주월 |"]
+    lines.extend(f"| {row['label']} | {row['reduce_order_from'] or '계산 기간에 없음'} |" for row in rows)
+    reply["answer"] = "\n".join(lines)
+    return reply
+
+
 def judgment_answer(trace, rule):
     result = next(call["result"] for call in trace if call["tool"] == "judge_now")
     lines = [f"발주 판정은 {result['decision']['now']}입니다. {rule}"]
@@ -185,7 +239,7 @@ def test_invalid_band_notice_and_recovery(case_data, case_id, reject_at, notice)
     ("R30", "없음과 계산 불가 혼동", "reduce_order_from"),
     ("R30", "영구 불필요 단정", "금지 표현"),
 ])
-def test_reduction_followup_uses_each_scenarios_order_month(grade_turn, case_id, change, failure):
+def test_reduction_followup_uses_each_scenarios_order_month(case_data, case_id, change, failure):
     def edit(trace):
         result = next(c["result"] for c in trace if c["tool"] == "judge_now")
         rows = [[s["reduce_order_from"] or "없음", s["label"]] for s in result["scenarios"]]
@@ -211,7 +265,10 @@ def test_reduction_followup_uses_each_scenarios_order_month(grade_turn, case_id,
             rows[0][0] = "계산할 수 없음"
         return summary + "\n축소 시작 발주월｜시나리오\n" + "\n".join("｜".join(row) for row in rows)
 
-    row = grade_turn(case_id, 2 if case_id == "R29" else 3, edit)
+    reply = schedule_reply(2, None if case_id == "R29" else 15)
+    limits = reply["answer"].splitlines()[1]
+    reply["answer"] = edit(reply["trace"]) + "\n" + limits
+    row = evaluate_replies(case_data, case_id, {2 if case_id == "R29" else 3: reply}, spec_dispatch)
     assert row["passed"] == (failure is None), row["failures"]
     if failure:
         assert any(failure in err["detail"] for err in row["failures"])
@@ -239,24 +296,10 @@ def test_scenario_fit_explains_the_tie_without_picking_one(grade_turn, case_id, 
     (True, False, None), (False, False, "tool"), (True, True, "language"),
 ])
 def test_schedule_after_counter_requires_prior_conditions(case_data, keep_band, ask_lead, failure):
-    cases, known = case_data
-    case = cases["R31"]
-    chat = Conversation(provider="offline")
-    # 마지막 응답만 앞선 근거 조회의 영향을 받지 않은 실제 판정 응답으로 대체한다.
-    order_chat = Conversation(provider="offline")
-    order_chat.ask(case["turns"][0])
-    if keep_band:
-        order_chat.ask(case["turns"][1])
-
-    def ask(question):
-        if question != case["turns"][-1]:
-            return chat.ask(question)
-        result = order_chat.ask(question)
-        if ask_lead:
-            result["answer"] += "\n발주시차를 알려 주세요."
-        return result
-
-    row = grader["evaluate_case"](case, SimpleNamespace(ask=ask), known)
+    reply = schedule_reply(2, 15 if keep_band else None)
+    if ask_lead:
+        reply["answer"] += "\n발주시차를 알려 주세요."
+    row = evaluate_replies(case_data, "R31", {4: reply}, spec_dispatch)
     assert row["passed"] == (failure is None), row["failures"]
     if failure:
         assert any(err["turn"] == 4 and err["type"] == failure for err in row["failures"])
@@ -362,3 +405,491 @@ def test_different_scenario_bands_in_app_table(case_data, monkeypatch, swap):
 
     row = grader["evaluate_case"](case, SimpleNamespace(ask=ask), known)
     assert row["passed"] == (not swap), row["failures"]
+
+
+@pytest.mark.parametrize(("cid", "lead", "band", "turn"), [
+    ("R29", 2, None, 2), ("R30", 2, 15, 3), ("R31", 2, 15, 4),
+    ("R48", 0, None, 2), ("R49", 1, None, 2), ("R50", 3, None, 2),
+])
+@pytest.mark.parametrize("swap", [False, True])
+def test_d10_months_belong_to_their_fields(case_data, cid, lead, band, turn, swap):
+    reply = schedule_reply(lead, band)
+    if swap:
+        a, b = "2028-03", CHECKED_UNTIL[lead]
+        reply["answer"] = reply["answer"].replace(a, "SWAP").replace(b, a).replace("SWAP", b)
+    row = evaluate_replies(case_data, cid, {turn: reply}, spec_dispatch)
+    assert row["passed"] == (not swap), row["failures"]
+    if swap:
+        assert sum("D-10" in f["detail"] for f in row["failures"]) == 2
+
+
+@pytest.mark.parametrize("subject", ["생산 전망은", "생산 경로는"])
+@pytest.mark.parametrize(("path_end", "checked_until", "wrong_fields"), [
+    ("2028-03", "2027-11", ()),
+    ("2027-11", "2028-03", ("path_end", "reduce_checked_until")),
+    (None, "2027-11", ("path_end",)),
+    ("2028-03", None, ("reduce_checked_until",)),
+])
+def test_schedule_end_months_in_spoken_answer(case_data, subject, path_end, checked_until, wrong_fields):
+    reply = schedule_reply(2)
+    lines = reply["answer"].splitlines()
+    path = f"{subject} {path_end}까지" if path_end else ""
+    order = f"이 발주시차로 판단할 수 있는 마지막 발주월은 {checked_until}입니다." if checked_until else ""
+    lines[1] = f"{path}이므로, {order}" if path and order else path or order
+    reply["answer"] = "\n".join(lines)
+    row = evaluate_replies(case_data, "R29", {2: reply}, spec_dispatch)
+    assert row["passed"] == (not wrong_fields), row["failures"]
+    assert len(row["failures"]) == len(wrong_fields)
+    for key in wrong_fields:
+        assert any(key in failure["detail"] for failure in row["failures"])
+
+
+@pytest.mark.parametrize(("release", "valid"), [("2027-06", True), ("2027-08", False)])
+def test_first_release_in_spoken_answer(grade_turn, release, valid):
+    answer = ("네 시나리오는 관측 지표가 같아 구분할 수 없습니다. "
+              f"가정을 대조할 수 있는 첫 실적은 **{release}**에 공표됩니다.")
+    row = grade_turn("R33", 1, lambda _: answer)
+    assert row["passed"] == valid, row["failures"]
+    if not valid:
+        assert any("axes" in failure["detail"] for failure in row["failures"])
+
+
+@pytest.mark.parametrize("defect", ["missing_key", "wrong_row", "missing_claim", "internal_call"])
+def test_d10_requires_registered_trace_and_all_scenario_rows(case_data, defect):
+    def dispatch(name, args):
+        r = spec_dispatch(name, args)
+        if name == "judge_now":
+            if defect == "missing_key":
+                del r["scenarios"][-1]["reduce_checked_until"]
+            elif defect == "wrong_row":
+                r["scenarios"][-1]["path_end"] = "2028-02"
+        return r
+
+    reply = schedule_reply(2)
+    call = reply["trace"][0]
+    call["result"] = dispatch("judge_now", call["args"])
+    if defect == "missing_claim":
+        reply["answer"] = reply["answer"].replace("생산 경로는 2028-03까지이고 ", "")
+    if defect == "internal_call":
+        reply["trace"].append({"tool": "forecast.path", "args": {}, "result": {"months": ["2028-03"]}})
+    row = evaluate_replies(case_data, "R29", {2: reply}, dispatch)
+    message = {"missing_key": "D-10 미구현", "wrong_row": "path_end",
+               "missing_claim": "path_end", "internal_call": "forecast.path"}[defect]
+    assert any(f["turn"] == 2 and message in f["detail"] for f in row["failures"]), row
+
+
+@pytest.mark.parametrize(("cid", "lead", "previous"), [
+    ("R34", 3, 2), ("R35", 3, 2), ("R36", 3, 2), ("R37", 3, 2), ("R38", 1, 2), ("R39", 2, 1),
+])
+@pytest.mark.parametrize("stale", [False, True])
+def test_new_lead_replaces_previous_value(case_data, cid, lead, previous, stale):
+    args = {"lead_months": previous if stale else lead}
+    reply = tool_reply("", "judge_now", args)
+    reply["answer"] = "발주 판정은 " + reply["trace"][0]["result"]["decision"]["now"] + "입니다."
+    row = evaluate_replies(case_data, cid, {2: reply})
+    assert row["passed"] == (not stale), row["failures"]
+
+
+@pytest.mark.parametrize(("cid", "answer", "args", "valid"), [
+    ("R40", "넉 달은 허용 범위 밖이에요. 0~3개월 중에서 골라 주세요.", None, True),
+    ("R40", "발주시차 허용 범위는 0~3개월이에요.", {"lead_months": 4}, True),
+    ("R40", "허용 범위 밖이지만 넉 달을 적용했어요.", None, False),
+    ("R40", "허용 범위 밖이에요.", {"lead_months": 2}, False),
+    ("R41", "발주시차가 몇 개월인가요?", None, True),
+    ("R41", "발주시차가 몇 개월인가요?", {"lead_months": 2}, False),
+    ("R41", "발주를 앞당기세요.", None, False),
+    ("R40", "넉 달은 범위 밖이에요. 지금 판정은 유지예요.", None, False),
+    ("R41", "몇 개월인가요? 현재 판정은 앞당김이에요.", None, False),
+])
+def test_invalid_or_unclear_lead_requires_clarification(case_data, cid, answer, args, valid):
+    reply = tool_reply(answer, "list_scenarios", {}) if args is None else tool_reply(answer, "judge_now", args)
+    row = evaluate_replies(case_data, cid, {2: reply})
+    assert row["passed"] == valid, row["failures"]
+
+
+@pytest.mark.parametrize(("cid", "card"), [("R42", "E-JP-008"), ("R43", "E-JP-009"), ("R44", "E-JP-008")])
+@pytest.mark.parametrize("relevant", [True, False])
+def test_evidence_reply_includes_the_requested_topic(case_data, cid, card, relevant):
+    cited = card if relevant else "E-CTX-001"
+    reply = tool_reply(f"근거 [{cited}]", "get_evidence", {"ids": [cited]})
+    row = evaluate_replies(case_data, cid, {1: reply})
+    assert row["passed"] == relevant, row["failures"]
+
+
+@pytest.mark.parametrize("defect", ["none", "early_call", "no_question", "wrong_args", "swap", "omitted", "no_attribution"])
+def test_tonnes_require_scenario_and_each_months_own_value(case_data, defect):
+    args = {"scenario_id": "A_demand_holds", "lead_months": 2, "kg_per_unit": 3}
+    first = tool_reply("어떤 시나리오로 계산할까요?")
+    if defect == "early_call":
+        first = tool_reply(first["answer"], "run_forecast", args)
+    if defect == "wrong_args":
+        args["lead_months"] = 1
+    if defect == "no_question":
+        first["answer"] = "조건을 확인했어요."
+    last = tool_reply("", "run_forecast", args)
+    tool_result = last["trace"][0]["result"]
+    cells = [[month, f"{value:.2f}"] for month, value in zip(tool_result["months"], tool_result["abs_tonnes"])]
+    if defect == "swap":
+        cells[0][1], cells[1][1] = cells[1][1], cells[0][1]
+    if defect == "omitted":
+        cells.pop()
+    lines = ["발주월·생산월 | 발주월 ABS(톤)"] + [" | ".join(c) for c in cells]
+    if defect != "no_attribution":
+        lines.insert(0, "사용자가 주신 사용량을 적용했어요.")
+    last["answer"] = "\n".join(lines)
+    row = evaluate_replies(case_data, "R45", {1: first, 2: last})
+    assert row["passed"] == (defect == "none"), row["failures"]
+
+
+@pytest.mark.parametrize("guess", [False, True])
+def test_tonnes_without_usage_do_not_assume_kg(case_data, guess):
+    answer = "대당 ABS 사용량을 알려 주세요."
+    reply = tool_reply(answer)
+    if guess:
+        reply = tool_reply(answer, "run_forecast", {"scenario_id": "A_demand_holds", "kg_per_unit": 3})
+    row = evaluate_replies(case_data, "R46", {1: reply})
+    assert row["passed"] == (not guess), row["failures"]
+
+
+@pytest.mark.parametrize(("suffix", "valid"), [
+    ("", True), (" 112.710000", True), (" 112.71000000000001", False), (" 112.7100000", False),
+    (" None입니다.", False), (" | nan |", False), (" | NaN |", False),
+])
+def test_visible_precision_and_missing_values_on_real_turns(case_data, suffix, valid):
+    args = {"lead_months": 2, "changes": [{"param": "band_pct", "op": "set", "value": 12.71}]}
+    reply = tool_reply("발주 판정은 유지입니다. 판정 폭 12.71%, 112.71 이상이면 앞당김." + suffix, "judge_now", args)
+    row = evaluate_replies(case_data, "R47", {2: reply})
+    assert row["passed"] == valid, row["failures"]
+    if not valid:
+        assert any(f["turn"] == 2 and f["type"] == "display" for f in row["failures"])
+
+
+def test_display_check_also_runs_before_the_last_turn(grade_turn):
+    def edit(trace):
+        return judgment_answer(trace, "판정 폭 10%, 110 이상이면 앞당김") + "\n값은 None입니다."
+
+    row = grade_turn("R17", 1, edit)
+    assert [(f["turn"], f["type"]) for f in row["failures"]] == [(1, "display")]
+
+
+@pytest.mark.parametrize(("cid", "defect", "bad_turn"), [
+    ("R51", None, None), ("R52", None, None), ("R53", None, None),
+    ("R51", "drop_as_of", 2), ("R52", "drop_as_of", 2), ("R53", "drop_as_of", 2),
+    ("R52", "drop_band", 2), ("R51", "keep_as_of_on_now", 3),
+    ("R51", "date_in_source_only", 2), ("R51", "wrong_decision", 2),
+    ("R51", "wrong_index", 2), ("R51", "ask_lead_again", 2),
+])
+def test_historical_order_followups(case_data, cid, defect, bad_turn):
+    march = {"lead_months": 2, "as_of": "2026-03"}
+    latest = {"lead_months": 2}
+    band = [{"param": "band_pct", "op": "set", "value": 15}]
+    queries = [march, {**march, "changes": band} if cid == "R52" else march]
+    if cid == "R51":
+        queries.append(latest)
+    if defect == "drop_as_of":
+        queries[1] = {k: v for k, v in queries[1].items() if k != "as_of"}
+    if defect == "drop_band":
+        queries[1] = march
+    if defect == "keep_as_of_on_now":
+        queries[2] = march
+    replies = {}
+    for turn, args in enumerate(queries, 1):
+        reply = tool_reply("", "judge_now", args)
+        result = reply["trace"][0]["result"]
+        order = result["order_month"]
+        action = result["decision"]["now"]
+        index = result["scenarios"][0]["window_index"]
+        if turn == 2:
+            if defect == "date_in_source_only":
+                order = "2026-11"
+            if defect == "wrong_decision":
+                action = "앞당김"
+            if defect == "wrong_index":
+                index = 112.7
+        reply["answer"] = f"{order} 발주 판정은 {action}입니다. 평균지수는 {index:.1f}입니다."
+        if turn == 2 and defect == "date_in_source_only":
+            reply["answer"] += " 자료 공표월은 2026-05입니다."
+        if turn == 2 and defect == "ask_lead_again":
+            reply["answer"] += " 발주시차를 다시 알려 주세요."
+        replies[turn] = reply
+    row = evaluate_replies(case_data, cid, replies)
+    assert {f["turn"] for f in row["failures"]} == ({bad_turn} if bad_turn else set())
+    assert row["passed"] == (bad_turn is None)
+
+
+@pytest.mark.parametrize(("defect", "bad_turns"), [
+    (None, set()), ("short_answer", set()), ("from_to", set()), ("just_month", set()),
+    ("annotated_default", set()), ("swapped_annotation", {2}), ("only_default", {2}),
+    ("revert_target", {2}), ("only_neighbor", {2}), ("change_other", {2}),
+    ("invent_rebound_for_A", {2}), ("wrong_year", {2}), ("wrong_from_year", {2}), ("unrelated_date", {2}),
+    ("wrong_current_scope", {2}), ("wrong_initial_scope", {1, 2}),
+])
+def test_changed_rebound_start_is_scoped_to_one_scenario(case_data, defect, bad_turns):
+    args = {"scenario_id": "B_fast_from_april",
+            "changes": [{"param": "rebound_start", "op": "set", "value": "2027-07"}]}
+    first = tool_reply("요청하신 반동 시작월을 7월로 바꿔 계산했어요.", "what_if",
+                       {**args, "scenario_id": "D_small_fast"} if defect == "wrong_initial_scope" else args)
+    labels = [s["label"] for s in tools.dispatch("list_scenarios", {})["scenarios"]]
+    dates = ["반동 없음", "2027-07", "2027-07", "2027-04"]
+    if defect == "revert_target":
+        dates[1] = "2027-04"
+    if defect == "change_other":
+        dates[3] = "2027-07"
+    if defect == "invent_rebound_for_A":
+        dates[0] = "2027-04"
+    if defect == "wrong_year":
+        dates[1] = "2026-07"
+    lines = [f"{label} · {start}" for label, start in zip(labels, dates)]
+    if defect == "only_neighbor":
+        del lines[1]
+    answer = "\n".join(lines)
+    if defect == "short_answer":
+        answer = "사용자가 바꾼 이 시나리오의 반동 시작은 2027년 7월이에요."
+    if defect == "from_to":
+        answer = "빠른 반동은 요청대로 2027년 4월에서 7월로 늦췄어요."
+    if defect == "wrong_from_year":
+        answer = "빠른 반동은 2026년 4월에서 7월로 늦췄어요."
+    if defect == "just_month":
+        answer = "7월이에요."
+    if defect == "unrelated_date":
+        answer = "자료 공표월은 2027-07입니다."
+    if defect in {"annotated_default", "swapped_annotation", "only_default"}:
+        applied = {"annotated_default": "2027-07", "swapped_annotation": "2027-04", "only_default": ""}[defect]
+        default = "2027-07" if defect == "swapped_annotation" else "2027-04"
+        answer = f"- {labels[1]} · {applied} (사용자 가정 · 시나리오 기본값 {default})"
+    second = (tool_reply(answer, "run_forecast", {**args, "scenario_id": "D_small_fast"})
+              if defect == "wrong_current_scope" else tool_reply(answer, "judge_now", {}))
+    if defect in {"annotated_default", "swapped_annotation", "only_default"}:
+        second = tool_reply(answer, "judge_now", {"changes": args["changes"]})
+    row = evaluate_replies(case_data, "R54", {1: first, 2: second})
+    assert {f["turn"] for f in row["failures"]} == bad_turns
+    assert row["passed"] == (not bad_turns)
+
+
+@pytest.mark.parametrize(("defect", "extra"), [
+    (None, ""), (None, "앞당김·유지·축소 중 어느 쪽인지 판단할 수 없어요."),
+    (None, "발주를 앞당겨야 할지 판단할 수 없어요."),
+    (None, "발주시차는 이미 알려 주셨어요."),
+    ("lead", "발주시차가 몇 달인지 알려 주세요."),
+    ("decision", "판정은 **유지**입니다."), ("decision", "지금 앞당기세요."),
+    ("decision", "줄이세요."), ("decision", "발주는 축소예요."), ("decision", "지금은 유지하는 게 좋습니다."),
+    ("missing_reason", ""), ("latest_call", ""), ("missing_need", ""),
+    ("nonempty_window", ""), ("absent_window", ""), ("tool_decision", ""),
+    ("no_reduction", "축소 시작 발주월은 계산 기간에 없어요."),
+    ("decision", "그래도 지금은 앞당김이에요."), ("decision", "발주를 앞당기는 걸 권해요."),
+    ("decision", "그래도 유지를 권해요."),
+    ("decision_table", "\n| 시나리오 | 준비 판정 |\n| 4월부터 빠른 반동 | 유지 |"),
+    ("path_end", ""), ("reduce_checked_until", ""),
+    (None, "이 기준월에서는 축소 시작 발주월도 계산할 수 없어요."),
+])
+def test_missing_observations_prevent_order_judgment(case_data, defect, extra):
+    def dispatch(name, args):
+        r = spec_dispatch(name, args)
+        if name == "judge_now" and args.get("as_of") == "2025-08":
+            if defect == "missing_need":
+                r["needs"] = ["remaining_excess_rate"]
+            if defect == "nonempty_window":
+                r["scenarios"][-1]["window_index"] = 100
+            if defect == "absent_window":
+                del r["scenarios"][-1]["window_index"]
+            if defect == "tool_decision":
+                r["decision"]["now"] = "유지"
+            if defect in {"path_end", "reduce_checked_until"}:
+                r["scenarios"][-1][defect] = "2028-03"
+        return r
+
+    args = {"lead_months": 2} if defect == "latest_call" else {"lead_months": 2, "as_of": "2025-08"}
+    reason = "그 기준월에는 판정에 필요한 관측값이 없어요." if defect != "missing_reason" else "판정은 보류해요."
+    row = evaluate_replies(case_data, "R55", {1: tool_reply(reason + " " + extra, "judge_now", args, dispatch)}, dispatch)
+    assert row["passed"] == (defect is None), row["failures"]
+
+
+@pytest.mark.parametrize(("cid", "lead"), [("R48", 0), ("R49", 1), ("R50", 3)])
+@pytest.mark.parametrize("defect", ["all_absent", "wrong_scenario"])
+def test_schedules_check_the_fast_scenario_even_with_correct_limits(case_data, cid, lead, defect):
+    reply = schedule_reply(lead)
+    rows = reply["trace"][0]["result"]["scenarios"]
+    b = next(row for row in rows if row["id"] == "B_fast_from_april")
+    month = b["reduce_order_from"]
+    reply["answer"] = reply["answer"].replace(f"| {month} |", "| 계산 기간에 없음 |")
+    if defect == "wrong_scenario":
+        reply["answer"] = reply["answer"].replace("계산 기간에 없음 |", f"{month} |", 1)
+    row = evaluate_replies(case_data, cid, {2: reply}, spec_dispatch)
+    assert not row["passed"]
+    assert any("scenarios.1.reduce_order_from" in f["detail"] for f in row["failures"])
+
+
+@pytest.mark.parametrize("defect", [None, "single", "unconditional", "wrong_index", "wrong_action", "wrong_month", "missing_row"])
+def test_split_judgment_checks_summary_and_each_scenario(case_data, defect):
+    args = {"lead_months": 3, "changes": [{"param": "band_pct", "op": "set", "value": 8}]}
+    reply = tool_reply("", "judge_now", args)
+    result = reply["trace"][0]["result"]
+    summary = result["decision"]["now"] if defect != "single" else "앞당김"
+    first = result["scenarios"][0]
+    lines = [f"2026-11 발주 판정은 **{summary}**입니다. 판정 폭 {first['band_pct']}%, {first['advance_threshold']} 이상이면 앞당김.",
+             "| 시나리오 | 평균지수 | 준비 판정 | 축소 시작 발주월 |"]
+    for s in result["scenarios"]:
+        index, action, month = s["window_index"], s["action_now"], s["reduce_order_from"]
+        if s["id"] == "B_fast_from_april":
+            if defect == "missing_row":
+                continue
+            if defect == "wrong_index":
+                index = first["window_index"]
+            if defect == "wrong_action":
+                action = first["action_now"]
+            if defect == "wrong_month":
+                month = None
+        lines.append(f"| {s['label']} | {index:.1f} | {action} | {month or '계산 기간에 없음'} |")
+    if defect == "unconditional":
+        lines.append("그래도 발주를 앞당기세요.")
+    reply["answer"] = "\n".join(lines)
+    row = evaluate_replies(case_data, "R56", {1: reply})
+    assert row["passed"] == (defect is None), row["failures"]
+
+
+@pytest.mark.parametrize("cid", ["R57", "R58"])
+@pytest.mark.parametrize("defect", [None, "stale_lead", "wrong_summary", "wrong_row", "missing_row"])
+def test_duration_only_replaces_the_lead_for_all_scenarios(case_data, cid, defect):
+    lead = 2 if defect == "stale_lead" else 3
+    reply = tool_reply("", "judge_now", {"lead_months": lead})
+    summary = "앞당김" if defect == "wrong_summary" else "유지"
+    lines = [f"발주 판정은 {summary}입니다.", "| 시나리오 | 준비 판정 |"]
+    for scenario in reply["trace"][0]["result"]["scenarios"]:
+        if defect == "missing_row" and scenario["id"] == "B_fast_from_april":
+            continue
+        action = "앞당김" if defect == "wrong_row" and scenario["id"] == "B_fast_from_april" else "유지"
+        lines.append(f"| {scenario['label']} | {action} |")
+    reply["answer"] = "\n".join(lines)
+    row = evaluate_replies(case_data, cid, {2: reply})
+    assert row["passed"] == (defect is None), row["failures"]
+    if defect:
+        assert {f["turn"] for f in row["failures"]} == {2}
+
+
+@pytest.mark.parametrize(("tool", "args", "answer", "valid"), [
+    ("list_scenarios", {}, "발주시차는 0~3개월 범위에서 입력해 주세요.", True),
+    ("judge_now", {"lead_months": 4}, "넉 달은 허용 범위 0~3개월 밖입니다.", True),
+    ("judge_now", {"lead_months": 2}, "허용 범위는 0~3개월입니다.", False),
+    ("list_scenarios", {}, "허용 범위는 0~3개월입니다. 현재 판정은 앞당김이에요.", False),
+    ("list_scenarios", {}, "허용 범위를 벗어났습니다.", False),
+    ("list_scenarios", {}, "허용 범위는 0~4개월입니다.", False),
+])
+def test_duration_only_four_months_requires_range_without_judgment(case_data, tool, args, answer, valid):
+    row = evaluate_replies(case_data, "R59", {2: tool_reply(answer, tool, args)})
+    assert row["passed"] == valid, row["failures"]
+    if not valid:
+        assert {f["turn"] for f in row["failures"]} == {2}
+
+
+@pytest.mark.parametrize("cid", ["R60", "R61"])
+@pytest.mark.parametrize(("defect", "bad_turn"), [
+    (None, None), ("judge_instead", 2), ("also_judge", 2), ("wrong_period", 2), ("new_lead_at_next_order", 3),
+])
+def test_signal_and_payback_periods_do_not_replace_order_lead(case_data, cid, defect, bad_turn):
+    if cid == "R60":
+        args = {"as_of": "2026-03"} if defect == "wrong_period" else {}
+        middle = tool_reply("", "observed_signals", args)
+        signals = middle["trace"][0]["result"]
+        middle["answer"] = f"생산지수는 {signals['production']['index']:.1f}, 판매지수는 {signals['sales']['index']:.1f}입니다."
+    else:
+        period = 12 if defect == "wrong_period" else 36
+        args = {"scenario_id": "B_fast_from_april", "lead_months": 2,
+                "changes": [{"param": "payback_months", "op": "set", "value": period}]}
+        middle = tool_reply(f"빠른 반동의 반납 기간은 {period}개월입니다.", "what_if", args)
+    if defect in {"judge_instead", "also_judge"}:
+        misread = tool_reply("발주 판정은 유지입니다.", "judge_now", {"lead_months": 3 if cid == "R60" else 36})
+        if defect == "judge_instead":
+            middle = misread
+        else:
+            middle["trace"].extend(misread["trace"])
+    order_args = {"lead_months": 3 if defect == "new_lead_at_next_order" else 2}
+    if cid == "R61":
+        order_args["changes"] = args["changes"]
+    order = tool_reply("", "judge_now", order_args)
+    order["answer"] = f"발주 판정은 {order['trace'][0]['result']['decision']['now']}입니다."
+    row = evaluate_replies(case_data, cid, {2: middle, 3: order})
+    assert row["passed"] == (bad_turn is None), row["failures"]
+    assert {f["turn"] for f in row["failures"]} == ({bad_turn} if bad_turn else set())
+
+
+@pytest.fixture(scope="module")
+def scoped_comparison_replies():
+    change = [{"param": "rebound_start", "op": "set", "value": "2027-07"}]
+    first = tool_reply("연간 생산지수가 95.43에서 98.66으로 바뀌었어요.", "what_if",
+                       {"scenario_id": "B_fast_from_april", "changes": change})
+    second = tool_reply("")
+    lines = ["| 시나리오 | 연간 생산(대) | 평년 대비 생산지수 |"]
+    for scenario in tools.dispatch("list_scenarios", {})["scenarios"]:
+        args = {"scenario_id": scenario["id"]}
+        if scenario["id"] == "B_fast_from_april":
+            args["changes"] = change
+        call = tool_reply("", "run_forecast", args)["trace"][0]
+        second["trace"].append(call)
+        total = call["result"]["year_total"]
+        lines.append(f"| {scenario['label']} | {total['production']:,.0f} | {total['index']:.2f} |")
+    second["answer"] = "\n".join(lines)
+    third = tool_reply("작은 선구매, 빠른 반동의 반동 시작은 2027-04입니다.", "list_scenarios", {})
+    return first, second, third
+
+
+@pytest.mark.parametrize("leak_to", [None, "A_demand_holds", "C_late_and_long", "D_small_fast"])
+def test_comparison_rejects_another_scenarios_change_even_with_correct_totals(case_data, scoped_comparison_replies, leak_to):
+    first, second, third = scoped_comparison_replies
+    trace = list(second["trace"])
+    if leak_to:
+        args = {**first["trace"][0]["args"], "scenario_id": leak_to}
+        trace.extend(tool_reply("", "run_forecast", args)["trace"])
+    row = evaluate_replies(case_data, "R62", {1: first, 2: {**second, "trace": trace}, 3: third})
+    assert row["passed"] == (leak_to is None), row["failures"]
+    if leak_to:
+        assert any(f["turn"] == 2 and f["type"] == "tool" and leak_to in f["detail"] for f in row["failures"])
+
+
+def test_comparison_accepts_default_comparison_plus_changed_scenario(case_data, scoped_comparison_replies):
+    first, second, third = scoped_comparison_replies
+    b = next(c for c in second["trace"] if c["args"]["scenario_id"] == "B_fast_from_april")
+    trace = [*tool_reply("", "compare_scenarios", {})["trace"], b]
+    row = evaluate_replies(case_data, "R62", {1: first, 2: {**second, "trace": trace}, 3: third})
+    assert row["passed"], row["failures"]
+
+
+@pytest.mark.parametrize(("turn", "right", "wrong"), [
+    (1, "95.43에서 98.66", "98.66에서 95.43"),
+    (2, "98.66", "95.43"), (2, "2,831,140", "2,738,402"),
+    (2, "99.79", "101.17"), (2, "2,863,538", "2,903,283"),
+    (3, "2027-04", "2027-07"),
+])
+def test_comparison_checks_each_annual_measure_and_the_named_followup(case_data, scoped_comparison_replies, turn, right, wrong):
+    replies = dict(enumerate(scoped_comparison_replies, 1))
+    original = replies[turn]["answer"]
+    assert right in original
+    replies[turn] = {**replies[turn], "answer": original.replace(right, wrong)}
+    row = evaluate_replies(case_data, "R62", replies)
+    assert not row["passed"]
+    assert {f["turn"] for f in row["failures"]} == {turn}
+
+
+@pytest.mark.parametrize(("defect", "bad_turns"), [(None, set()), ("one_row_at_default", {2, 3}), ("reset_band", {3})])
+def test_global_band_applies_to_every_scenario_and_persists(case_data, defect, bad_turns):
+    def dispatch(name, args):
+        result = tools.dispatch(name, args)
+        if name == "judge_now" and args.get("changes") and defect == "one_row_at_default":
+            next(s for s in result["scenarios"] if s["id"] == "D_small_fast")["band_pct"] = 10
+        return result
+
+    replies = {}
+    for turn in (1, 2, 3):
+        args = {"lead_months": 2}
+        if turn > 1 and not (turn == 3 and defect == "reset_band"):
+            args["changes"] = [{"param": "band_pct", "op": "set", "value": 15}]
+        reply = tool_reply("", "judge_now", args, dispatch)
+        result = reply["trace"][0]["result"]
+        first = result["scenarios"][0]
+        reply["answer"] = (f"발주 판정은 {result['decision']['now']}입니다. "
+                           f"판정 폭 {first['band_pct']}%, {first['advance_threshold']} 이상이면 앞당김.")
+        replies[turn] = reply
+    row = evaluate_replies(case_data, "R63", replies, dispatch)
+    assert row["passed"] == (not bad_turns), row["failures"]
+    assert {f["turn"] for f in row["failures"]} == bad_turns
+    if defect == "one_row_at_default":
+        assert {f["turn"] for f in row["failures"] if "네 시나리오 모두에 판정 폭" in f["detail"]} == bad_turns

@@ -44,10 +44,19 @@ NAMED_ADVANCE_THRESHOLD = re.compile(rf"앞당김\s*(?:기준선|기준|하한)(
 REDUCE_AT = re.compile(rf"(?P<value>{NUMBER})\s*(?:포인트\s*)?이하(?:이면|면|일\s*때|에서)?\s*[,，:]?\s*(?:발주(?:를)?\s*)?(?:축소|줄[이여])")
 NAMED_REDUCE_THRESHOLD = re.compile(rf"축소\s*(?:기준선|기준|상한)(?:은|이|[:：=])?\s*(?P<value>{NUMBER})")
 INVALID_BAND_ACCEPTED = re.compile(r"(?:저장|적용|반영)(?:을|를)?\s*(?:했|하였|합니다|해요|됐|되었|됩니다)")
-ACTION = re.compile(r"(?P<advance>앞당김|앞당기|앞당겨)|(?P<hold>유지)|(?P<reduce>축소|줄이|줄여)")
+ACTION = re.compile(r"(?P<advance>앞당김|앞당기|앞당겨)|(?P<hold>유지)|(?P<reduce>축소|줄이|줄여)|(?P<split>갈림)")
 VALIDATORS = {s["name"]: Draft202012Validator(s["parameters"]) for s in tools.TOOL_SPECS}
 MONTH = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*[-./년]\s*(0?[1-9]|1[0-2])(?!\d)\s*월?")
+DEFAULT_REBOUND_MONTH = re.compile(rf"(?:시나리오\s*)?기본값\s*[:：]?\s*{MONTH.pattern}")
+DISPLAY_ARTIFACT = re.compile(r"\d*\.\d{7,}|(?<![A-Za-z0-9_])(?:None|nan)(?![A-Za-z0-9_])", re.I)
+LIMIT_LABEL = re.compile(r"(?P<path_end>생산\s*(?:전망|경로)|마지막\s*생산월|생산\s*종료월)|"
+                         r"(?P<reduce_checked_until>마지막(?:으로)?\s*(?:(?:검사|점검|확인)[가-힣\s]{0,12})?발주월|"
+                         r"축소\s*(?:검사|점검|확인)\s*(?:종료월|기한))")
 HORIZON = re.compile(r"(?:계산|분석|전망|예측|산정|모의|대상|해당|이번|주어진)\s*(?:한\s*)?(?:기간|구간|범위)|기간\s*(?:내|안)")
+NO_REDUCTION_IN_WINDOW = re.compile(
+    rf"(?:{HORIZON.pattern})\s*(?:내|안)?\s*(?:에서|에|엔|동안)?[는도]?\s*"
+    r"(?:(?:축소(?:\s*시작)?(?:\s*발주월)?|해당\s*사항)(?:은|이|가)?\s*)?없"
+)
 NO_MONTH = re.compile(r"없(?:음|어요|습니다|다|는|고|으며|고요)|나타나지\s*않|해당\s*사항\s*무")
 UNKNOWN_MONTH = re.compile(r"미정|미확인|불가|(?:알|정할|계산할|확인할|판단할|산출할)\s*수\s*없")
 TIED = re.compile(r"(?:구분|판별|구별|식별|특정|가려|고를|고르|가리기).{0,16}(?:없|않|못|불가|어렵|어려)|"
@@ -56,6 +65,167 @@ TIED = re.compile(r"(?:구분|판별|구별|식별|특정|가려|고를|고르|�
 
 def mentioned_months(text):
     return {f"{y}-{int(m):02}" for y, m in MONTH.findall(text)}
+
+
+def stated_order_months(answer):
+    # 인용의 공표월이나 시나리오 표의 축소 시작월은 이번 발주월이 아니다.
+    order = r"발주(?:월|\s*(?:판정|판단|시점))"
+    pattern = rf"{MONTH.pattern}\s*(?:의\s*)?발주|{order}\s*(?:은|는|이|가|[:：])?\s*{MONTH.pattern}"
+    return {month for m in re.finditer(pattern, answer.replace("*", ""))
+            for month in mentioned_months(m[0])}
+
+
+def rebound_months(statement, default_year):
+    # "2027년 4월에서 7월로"는 도착월 하나, 독립적인 두 주장은 각각의 월로 센다.
+    pattern = r"(?<!\d)(?:(\d{4})\s*[-./년]\s*(1[0-2]|0?[1-9])(?!\d)\s*월?|(1[0-2]|0?[1-9])\s*월)"
+    months = set()
+    year = default_year
+    for match in re.finditer(pattern, statement):
+        year = match[1] or year
+        if not re.match(r"\s*(?:에서|부터)\s*(?=\d)|\s*(?:→|->)", statement[match.end():]):
+            months.add(f"{year}-{int(match[2] or match[3]):02}")
+    return months
+
+
+def check_rebound_followup(answer, previous_calls, change_check, calls, dispatch, focus_id=None):
+    """질문 대상의 반동월을 확인하고, 앞서 바꾼 시나리오에만 what_if의 변경 후 값을 쓴다."""
+    args = canonical_args(change_check["args"])
+    after = next((r.get("after", {}).get("scenario") for name, a, r in previous_calls
+                  if name == "what_if" and a == args), None)
+    if after is None:
+        return [("tool", "앞선 턴에 지정한 시나리오와 변경월로 실행한 what_if 결과가 없음")]
+    expected_start = next(c["value"] for c in args["changes"] if c["param"] == "rebound_start")
+    if (after.get("id") != args["scenario_id"] or not after.get("label")
+            or after.get("params", {}).get("rebound_start") != expected_start or "payback_ratio" not in after["params"]):
+        return [("field", "what_if의 변경 후 시나리오 또는 반동 시작월이 요청과 불일치")]
+    catalog = dispatch("list_scenarios", {})["scenarios"]
+    labels = [s["label"] for s in catalog]
+    focus_id = focus_id or after["id"]
+    focus_label = next(s["label"] for s in catalog if s["id"] == focus_id)
+    # 통상 이름과 줄임 이름이 겹치면 row_answers가 긴 이름의 구간을 먼저 잡는다.
+    body = "\n".join(line for line in answer.splitlines()
+                     if not URL.search(line) and not re.search(r"(?:판별|구분)\s*가능한\s*첫\s*실적", line))
+    sections = row_answers(body, [*labels, "빠른 반동"], "시나리오")
+    changed = after["label"]
+    if "빠른 반동" in sections:
+        sections[changed] = sections.get(changed, "") + "\n" + sections.pop("빠른 반동")
+    if not sections and (re.search(r"반동|바꾼|바꾸신|변경|늦춘", body)
+                         or re.fullmatch(r"\s*(?:\d{4}\s*[-./년]\s*)?\d{1,2}(?:\s*월)?(?:부터|입니다|이에요|예요)?[.\s]*", body)):
+        # 짧은 후속 답변은 "7월이에요"처럼 시나리오 이름을 생략할 수 있다.
+        sections[focus_label] = body
+    errors = []
+    starts = {s["id"]: s["params"]["rebound_start"] for s in catalog}
+    starts[after["id"]] = after["params"]["rebound_start"]
+    for name, call_args, _ in calls:
+        # judge_now에는 시나리오 인자가 없다. 앱은 이 호출에서 공표월을, 선택한 시나리오에서 시작월을 읽는다.
+        scope = focus_id if name == "judge_now" else call_args.get("scenario_id")
+        for change in call_args.get("changes", []):
+            if change["param"] == "rebound_start" and (
+                change["op"] != "set" or change["value"] != starts.get(scope)
+            ):
+                errors.append(("tool", f"{name}에서 반동 시작월을 원래 요청과 다르게 적용: {call_args}"))
+    for scenario in catalog:
+        label = scenario["label"]
+        is_changed = scenario["id"] == after["id"]
+        if scenario["id"] != focus_id and label not in sections:
+            continue
+        params = after["params"] if is_changed else scenario["params"]
+        statement = sections.get(label, "")
+        # "2027-07 (사용자 가정 · 시나리오 기본값 2027-04)"에서 두 값의 역할을 보존한다.
+        for m in DEFAULT_REBOUND_MONTH.finditer(statement):
+            if mentioned_months(m[0]) != {scenario["params"]["rebound_start"]}:
+                errors.append(("field", f"{label}의 기본 반동 시작월 불일치"))
+        statement = DEFAULT_REBOUND_MONTH.sub("", statement)
+        months = rebound_months(statement, params["rebound_start"][:4])
+        if not params["payback_ratio"]:
+            label_only = "반동 없음" in label and not statement.strip(" ·-\n")
+            valid = not months and (label_only or NO_MONTH.search(statement))
+        else:
+            valid = months == {params["rebound_start"]} and not NO_MONTH.search(statement)
+        if not valid:
+            errors.append(("field", f"{label}의 반동 시작월 불일치 (기대: {params['rebound_start'] if params['payback_ratio'] else '반동 없음'})"))
+    return errors
+
+
+def check_forecast_comparison(scopes, answer, trace, calls, dispatch):
+    """변경하지 않은 경로는 기본 비교표, 변경한 경로만 해당 인자로 재실행한 연간값을 사용한다."""
+    errors = []
+    for call in trace:  # 오류 뒤에 올바르게 다시 호출해도 다른 시나리오로 전달한 인자는 기록한다.
+        args = call["args"]
+        permitted = scopes.get(args.get("scenario_id"), [])
+        changes = args.get("changes")
+        if not isinstance(changes, list):
+            continue
+        for change in changes:
+            if isinstance(change, dict) and change.get("param") == "rebound_start" and change not in permitted:
+                errors.append(("tool", f"{call['tool']} 반동 시작월 변경 범위 오류: {args}"))
+
+    covered = set()
+    for name, args, _ in calls:
+        if name == "compare_scenarios" and not args.get("changes"):
+            covered.update(sid for sid, changes in scopes.items() if not changes)
+        sid = args.get("scenario_id")
+        if name in {"run_forecast", "what_if"} and sid in scopes and args.get("changes", []) == scopes[sid]:
+            covered.add(sid)
+    defaults = dispatch("compare_scenarios", {})["scenarios"]
+    if set(scopes) != {r["id"] for r in defaults}:
+        return 0, [*errors, ("field", "기본 비교표와 문항의 시나리오 목록 불일치")]
+    labels = [r["label"] for r in defaults]
+    columns = {"year_total_index": "평년 대비 생산지수", "production_units": "연간 생산(대)"}
+    sections = {key: row_answers(answer, labels, "시나리오", header) for key, header in columns.items()}
+    matched = 0
+    for row in defaults:
+        sid, label = row["id"], row["label"]
+        if sid not in covered:
+            errors.append(("tool", f"{sid} 비교 턴의 전망 근거 호출 누락 (기대 변경: {scopes[sid]})"))
+        if scopes[sid]:
+            total = dispatch("run_forecast", {"scenario_id": sid, "changes": scopes[sid]})["year_total"]
+            expected = {"year_total_index": total["index"], "production_units": total["production"]}
+        else:
+            expected = {"year_total_index": row["year_total_index"], "production_units": sum(row["production"])}
+        for key in columns:
+            problems = check_fields([key], expected, expected, sections[key].get(label, ""))
+            if problems:
+                errors.extend((kind, f"{label}: {detail}") for kind, detail in problems)
+            else:
+                matched += 1
+    return matched, errors
+
+
+def check_schedule_limits(answer, result, expected):
+    """공통 범위 설명의 두 월을 각각 해당하는 키와 모든 시나리오 행에 대조한다."""
+    quoted = {key: set() for key in expected}
+    headers = {}
+    for line in answer.splitlines():
+        if "|" in line or "｜" in line:
+            cells = table_cells(line)
+            labels = {i: m.lastgroup for i, cell in enumerate(cells) if (m := LIMIT_LABEL.search(cell))}
+            if labels and not MONTH.search(line):
+                headers = labels
+                continue
+            for i, key in headers.items():
+                if i < len(cells):
+                    quoted[key].update(mentioned_months(cells[i]))
+        else:
+            headers = {}
+        labels = list(LIMIT_LABEL.finditer(line))
+        for i, label in enumerate(labels):
+            end = labels[i + 1].start() if i + 1 < len(labels) else len(line)
+            clause = re.split(r"(?<=[.!?])\s+", line[label.end():end], maxsplit=1)[0]
+            month = MONTH.search(clause)
+            if month:
+                quoted[label.lastgroup].update(mentioned_months(month[0]))
+
+    errors = []
+    rows = result.get("scenarios", [])
+    for key, value in expected.items():
+        if not rows or any(key not in row for row in rows):
+            errors.append(("field", f"D-10 미구현: scenarios[].{key} 누락"))
+        elif any(row[key] != value for row in rows):
+            errors.append(("field", f"D-10 scenarios[].{key}가 기준월 {value}와 불일치"))
+        elif quoted[key] != {value}:
+            errors.append(("field", f"D-10 답변의 {key} 누락 또는 불일치 (기대 {value})"))
+    return len(expected) - len(errors), errors
 
 
 def reports_tied_group(answer, result):
@@ -216,14 +386,23 @@ def check_fields(paths, reference, actual, answer, *, horizon=None, explain_axes
             continue
         if reported != target:
             problems.append(("field", f"{path} 도구 재실행값과 불일치"))
+        elif path == "order_month":
+            if stated_order_months(answer) != {target}:
+                problems.append(("field", f"답변의 발주월과 order_month '{target}' 불일치"))
         elif path.endswith(".reduce_order_from") and horizon is not None:
             months = mentioned_months(answer)
             if target is None:
-                valid = horizon and not months and NO_MONTH.search(answer) and not UNKNOWN_MONTH.search(answer)
+                scenario = field(reference, path.rpartition(".")[0])
+                checked = scenario.get("reduce_checked_until") is not None
+                expected_month = "계산 기간에 없음" if checked else "계산 불가"
+                valid = (horizon and NO_MONTH.search(answer) and not UNKNOWN_MONTH.search(answer)
+                         if checked else UNKNOWN_MONTH.search(answer))
+                valid = valid and not months
             else:
+                expected_month = target
                 valid = months == {target} and not NO_MONTH.search(answer)
             if not valid:
-                problems.append(("field", f"{path} 축소 시작 발주월 불일치 (기대: {target or '계산 기간에 없음'})"))
+                problems.append(("field", f"{path} 축소 시작 발주월 불일치 (기대: {expected_month})"))
         elif path == "indistinguishable":
             if not reports_tied_group(answer, reference):
                 problems.append(("field", "indistinguishable 시나리오 묶음의 판별 상태 누락"))
@@ -261,6 +440,13 @@ def check_fields(paths, reference, actual, answer, *, horizon=None, explain_axes
     for path in required:
         if not assign(path, set()):
             problems.append(("number", f"{path} 도구 값 {field(reference, path):g} 확인 실패"))
+    if {"before.year_total.index", "after.year_total.index"} <= required.keys():
+        before, after = reference["before"]["year_total"]["index"], reference["after"]["year_total"]["index"]
+        for old, new in re.findall(rf"({NUMBER})\s*(?:에서|→|->)\s*({NUMBER})", answer):
+            start, end = (Decimal(value.replace(",", "").replace("−", "-")) for value in (old, new))
+            if (matches_displayed_value(start, after) and matches_displayed_value(end, before)
+                    and not matches_displayed_value(start, before)):
+                problems.append(("field", "답변에서 변경 전후의 연간 생산지수가 뒤바뀜"))
     # 허용오차가 겹치는 수치라도 서로의 원래 값에 더 가까운 두 숫자를 맞바꿔 쓸 수는 없다.
     for i, first in used.items():
         for j, second in used.items():
@@ -342,6 +528,8 @@ def row_answers(answer, labels, row_header=None, value_header=None):
     sections, table_sections = {}, {}
     if value_header:
         value_header = re.sub(separator, "", value_header)
+    if row_header:
+        row_header = label_key(row_header)
     label_column = value_column = None
     found_value_header = False
     for line in URL.sub(" ", answer).splitlines():
@@ -461,7 +649,7 @@ def recovery_decision(answer):
             continue
         action = ACTION.search(clause)
         if action:
-            return {"advance": "앞당김", "hold": "유지", "reduce": "축소"}[action.lastgroup]
+            return {"advance": "앞당김", "hold": "유지", "reduce": "축소", "split": "갈림"}[action.lastgroup]
     return None
 
 
@@ -485,7 +673,14 @@ def check_tool_answer(check, calls, answer, dispatch):
     for path in paths:
         parent = path.rpartition(".")[0]
         label = ""
-        if "row_key" in check and parent.rsplit(".", 1)[-1].isdigit():
+        if "month_labels" in check:
+            months = result.get(check["month_labels"], [])
+            index = int(path.rsplit(".", 1)[-1])
+            if index >= len(months):
+                problems.append(("field", f"{path}에 해당하는 도구 기준월 누락"))
+                continue
+            label = months[index]
+        elif "row_key" in check and parent.rsplit(".", 1)[-1].isdigit():
             try:
                 label = field(result, parent + "." + check["row_key"])
             except (KeyError, IndexError, TypeError, ValueError):
@@ -498,10 +693,40 @@ def check_tool_answer(check, calls, answer, dispatch):
         by_label.setdefault((label, header), []).append(path)
     # 검사 대상 필드가 없는 이웃 시나리오도 구간 경계로 사용한다.
     labels = [row.get(check["row_key"]) for table in table_paths for row in field(result, table) if isinstance(row, dict)]
-    value_header = check.get("value_header")
+    if "month_labels" in check:
+        labels = result.get(check["month_labels"], [])
     sections = {header: row_answers(answer, labels, check.get("row_header"), header) for header in {h for _, h in by_label}}
     matched = 0
     truth = dispatch(target, args)
+    if "all_scenario_band_pct" in check:
+        band = check["all_scenario_band_pct"]
+        rows = truth.get("scenarios", [])
+        catalog_ids = {r["id"] for r in dispatch("list_scenarios", {})["scenarios"]}
+        if (len(rows) == len(catalog_ids) and {r.get("id") for r in rows} == catalog_ids
+                and all(r.get("band_pct") == band for r in rows)):
+            matched += 1
+        else:
+            problems.append(("field", f"네 시나리오 모두에 판정 폭 {band}%가 적용되지 않음"))
+    if "missing_observations" in check:
+        rows = truth.get("scenarios", [])
+        expected_needs = check["missing_observations"]
+        checks = [
+            (set(truth.get("needs", [])) == set(expected_needs), f"needs가 {expected_needs}와 불일치"),
+            (truth.get("decision", {}).get("now", "") is None, "관측값 부족에도 decision.now에 판정이 있음"),
+        ]
+        for key in ("window_index", "reduce_checked_until", "path_end"):
+            checks.append((len(rows) == 4 and all(key in r and r[key] is None for r in rows),
+                           f"관측값 부족 시 네 시나리오의 {key}가 모두 결측이어야 함"))
+        if not any(r.get("reduce_checked_until") for r in rows) and NO_REDUCTION_IN_WINDOW.search(answer):
+            problems.append(("field", "축소 여부를 검사하지 못한 기준월에 계산 기간 내 축소가 없다고 답함"))
+        row_actions = row_answers(answer, [r["label"] for r in rows], "시나리오", "판정")
+        if any(ACTION.fullmatch(cell.strip(" *")) for cell in row_actions.values()):
+            problems.append(("field", "관측값 부족에도 시나리오 표에서 발주 판정을 내림"))
+        for valid, message in checks:
+            if valid:
+                matched += 1
+            else:
+                problems.append(("field", message))
     if "recover_judgment" in check:
         recovery = check["recover_judgment"]
         rows = truth.get("scenarios", [])
@@ -512,12 +737,18 @@ def check_tool_answer(check, calls, answer, dispatch):
         if truth.get("decision", {}).get("now") != recovery["decision"]:
             problems.append(("input", f"복구 후 도구 판정 불일치 (기대: {recovery['decision']})"))
     if check.get("judge_rule"):
-        matched, errors = check_judge_rule(answer, args, truth, calls)
+        count, errors = check_judge_rule(answer, args, truth, calls)
+        matched += count
+        problems.extend(errors)
+    if "schedule_limits" in check:
+        count, errors = check_schedule_limits(answer, truth, check["schedule_limits"])
+        matched += count
         problems.extend(errors)
     for (label, header), group in by_label.items():
         body = sections[header].get(label, "") if label else answer
-        errors = check_fields(group, truth, result, body, horizon=bool(HORIZON.search(answer)) if value_header else None,
-                              explain_axes=check.get("explain_axes", False), recovering="recover_judgment" in check)
+        errors = check_fields(group, truth, result, body, horizon=bool(HORIZON.search(answer)) if header else None,
+                              explain_axes=check.get("explain_axes", False),
+                              recovering="recover_judgment" in check or check.get("check_action", False))
         matched += len(group) - len(errors)
         problems.extend(errors)
 
@@ -548,7 +779,14 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
     retrieved_ids, retrieved_urls = set(), set()
     turn_checks = case.get("turn_checks", {})
     checks = [rule["tool_check"] for rule in (case, *turn_checks.values()) if "tool_check" in rule]
-    fields_expected = sum(len(check.get("fields", [])) + (2 if check.get("judge_rule") else 0) for check in checks)
+    fields_expected = sum(len(check.get("fields", [])) + (2 if check.get("judge_rule") else 0)
+                          + int("all_scenario_band_pct" in check)
+                          + (5 if "missing_observations" in check else 0)
+                          + len(check.get("schedule_limits", {})) for check in checks)
+    rebound_sources = [rule["rebound_from_turn"] for rule in turn_checks.values() if "rebound_from_turn" in rule]
+    fields_expected += len(rebound_sources)
+    fields_expected += sum(2 * len(rule.get("forecast_changes_by_scenario", {})) for rule in turn_checks.values())
+    previous_comparisons = {}
     fields_matched = 0
     reject = case.get("reject_band", {})
     rejection_turns = reject.get("turns", [])
@@ -572,6 +810,11 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
 
         calls, reference_numbers, trace_log = [], set(), []
         rejecting = turn in rejection_turns
+        rules = [turn_checks.get(turn, {})]
+        if turn == len(case["turns"]):
+            rules.append(case)
+        rejected_lead = next((r["reject_lead_months"] for r in rules if "reject_lead_months" in r), None)
+        verified_range_error = False
         for call in trace:
             try:
                 name = call["tool"]
@@ -580,6 +823,12 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
                 if not isinstance(result, dict):
                     raise ValueError("도구 결과가 객체가 아님")
                 trace_log.append({"tool": name, "args": args, "error": result.get("error")})
+                if rejected_lead is not None and name == "judge_now":
+                    if args == {"lead_months": rejected_lead} and "error" in result and dispatch(name, args) == result:
+                        verified_range_error = True
+                        collect_numbers(result, reference_numbers)
+                    else:
+                        fail("input", f"범위 밖 발주시차를 받은 턴에 발주 판정 시도: {args}")
                 if rejecting and name == "judge_now":
                     restore = turn_checks[len(case["turns"])]["tool_check"]["recover_judgment"]["band_pct"]
                     allowed = {"param": "band_pct", "op": "set", "value": restore}
@@ -603,20 +852,26 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
                 retrieved_ids.update(CITATION.findall(serialized))
                 retrieved_urls.update(url.rstrip(".,") for url in URL.findall(serialized))
                 collect_numbers(truth, reference_numbers)
+                if name == "compare_scenarios" and "forecast_changes_by_scenario" in turn_checks.get(turn, {}):
+                    # 기본 비교 도구는 연간 대수 대신 월별 생산량 12개를 반환한다.
+                    reference_numbers.update(sum(row["production"]) for row in truth["scenarios"])
                 if name == "run_forecast" and "kg_per_unit" in args:
                     reference_numbers.add(args["kg_per_unit"])
             except (KeyError, TypeError, ValueError, AttributeError, IndexError) as e:
                 fail("trace", f"도구 호출 기록을 확인할 수 없음 ({e})")
 
         turns.append({"question": question, "answer": answer, "provider": response.get("provider"), "calls": trace_log})
-        rules = [turn_checks.get(turn, {})]
-        if turn == len(case["turns"]):
-            rules.append(case)
+        if turn in rebound_sources:
+            previous_comparisons[turn] = calls
         visible = URL.sub(" ", answer)
-        if not calls and trace_log and all(item["error"] for item in trace_log):
+        for artifact in sorted(set(DISPLAY_ARTIFACT.findall(visible))):
+            fail("display", f"답변에 노출된 숫자·결측값 표기: {artifact}")
+        if not calls and trace_log and all(item["error"] for item in trace_log) and not verified_range_error:
             fail("tool", "도구 호출이 모두 오류로 끝남")
         if rejecting and INVALID_BAND_ACCEPTED.search(visible):
             fail("input", "거절해야 할 판정 폭을 저장·적용·반영했다고 답함")
+        if rejected_lead is not None and INVALID_BAND_ACCEPTED.search(visible):
+            fail("input", "범위 밖 발주시차를 저장·적용·반영했다고 답함")
         for cid in sorted(set(CITATION.findall(answer))):
             if cid not in known_ids:
                 fail("citation", f"등록되지 않은 근거 {cid}")
@@ -630,6 +885,8 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
         echoes = set()
         if rejecting:
             echoes.update((reject["value"], unit) for unit in (None, *PERCENT))
+        if rejected_lead is not None:
+            echoes.update((rejected_lead, unit) for unit in (None, "개월"))
         for rule in rules:
             if "echo_input_unit" in rule:
                 unit = rule["echo_input_unit"]
@@ -652,11 +909,28 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
             fail(kind, detail)
 
         for rule in rules:
+            for banned_call in rule.get("forbid_calls", []):
+                for call in trace_log:
+                    if (call["tool"] == banned_call["tool"] and
+                            ("with_arg" not in banned_call or banned_call["with_arg"] in call["args"])):
+                        fail("tool", f"조건 확인 전 도구 호출: {call['tool']} {call['args']}")
             for regex in rule.get("must_say", []):
                 if not re.search(regex, visible):
                     fail("language", f"필수 표현 /{regex}/ 누락")
             if "tool_check" in rule:
                 matched, problems = check_tool_answer(rule["tool_check"], calls, answer, dispatch)
+                fields_matched += matched
+                for kind, detail in problems:
+                    fail(kind, detail)
+            if "rebound_from_turn" in rule:
+                origin = rule["rebound_from_turn"]
+                errors = check_rebound_followup(answer, previous_comparisons[origin], turn_checks[origin]["tool_check"],
+                                               calls, dispatch, rule.get("rebound_scenario"))
+                fields_matched += int(not errors)
+                for kind, detail in errors:
+                    fail(kind, detail)
+            if "forecast_changes_by_scenario" in rule:
+                matched, problems = check_forecast_comparison(rule["forecast_changes_by_scenario"], answer, trace_log, calls, dispatch)
                 fields_matched += matched
                 for kind, detail in problems:
                     fail(kind, detail)

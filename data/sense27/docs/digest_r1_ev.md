@@ -44,3 +44,37 @@
 영업의 첫 확인처는 파나소닉 글로벌조달 중국법인 광저우 지점의 공장 내 사무소다. 공개 대표번호는 중국 국내 기준 020-6682 3318이다(E-JP-302). ① 2027년 일본향 실내기 모델 코드와 최종 조립 공장, ② 외장 사출품 제조사와 수지 발주 법인(본사·공장·사출 협력사), ③ 해당 부품의 지정 수지·승인권자·대체 등급 샘플 평가 절차를 순서대로 확인한다. 파나소닉 그룹은 공급사에 사업부 양식의 화학물질 미사용 보증서와 제품 함유물질 데이터 제출을 요청한다. 기종별 기술 승인과 롯데 ABS 납품 이력은 추가 확인 사항이다. [광저우 조달 거점과 공급사 개발 업무](https://panasonic.cn/about/panasonic-china/ppcl/) · [그룹 녹색조달 기준](https://holdings.panasonic/global/corporate/about/procurement/green.html)
 
 롯데가 내부에서 먼저 확인할 항목은 둥관 제조법인의 해당 등급 생산 가능 여부와 고객 승인 이력이다. 롯데는 이 법인 생산품에 PC·ABS를 명시하고, VE-0870 물성표에는 두께 1.5mm에서 난연도 UL 94 V-0를 대표값으로 제시한다(E-CTX-010·011). 모델별 도면의 재료 규격·두께·색상과 구매처 승인 이력은 고객 자료가 필요하다. [롯데케미칼 중국 제조법인](https://www.lottechem.com/ko/company/network3.do) · [VE-0870 물성표](https://product.lottechem.com/ko/advanced_materials/iso.do?grade=VE-0870)
+
+## 출처 링크 열람 점검(2026-11-24 17:00, 리드 실측)
+
+리드는 17:00 KST에 curl과 Chrome 158의 일반 브라우저 식별값으로 정본 49건의 서로 다른 출처 주소 26개를 요청했다. URL이 있는 카드는 46건이고 E-CTX-001~003은 대회 브리핑이다. 아래 표는 리드가 받은 응답이다. S3의 일반 브라우저 열람 결과는 그 아래에 따로 적었다.
+
+| 리드 응답 | 카드 | 주소 또는 응답 내용 |
+|---|---|---|
+| 200 | E-JP-022·023·024 | 같은 [nippon.com 기사](https://www.nippon.com/ja/articles/-/54250). 제목은 「エアコン「2027年問題」で駆け込み需要増 : 出荷は前年比2割増」. |
+| 200, PDF | E-JP-100 | [자원에너지청 에어컨 효율 고시](https://www.enecho.meti.go.jp/category/saving_and_new/saving/enterprise/equipment/pdf/02_aircon.pdf) |
+| 200 | E-JP-001~009·013·014·020·021·025·028·221·222·300~302·304, E-CTX-004~011 | 각 카드의 URL. 경제산업성 통계표 일람, 일본전기공업회 통계(XLSX)·발표 자료, 내각부 게재 PDF, 파나소닉, e-Stat, 다이킨 및 회사·사업 자료 등. |
+| 202, HTML 2,468바이트 | E-JP-101·220·303·026 | [소매 조사](https://www.meti.go.jp/meti_lib/report/2021FY/000470.pdf), [2019년 기계통계연보](https://www.meti.go.jp/statistics/tyo/seidou/result/gaiyo/resourceData/03_kikai/nenpo/h2dcd2019k.pdf), [효율 기준 작업반](https://www.meti.go.jp/press/2021/02/20220208002/20220208002-2.pdf). 자동 요청 확인용 중간 페이지로 보였고, 당시 PDF 본문은 미확인. |
+| 403 | E-JP-027 | [판매점 交換できるくん 안내](https://www.sunrefre.jp/aircon/contents/2027problem/) |
+| 503, 점검 공지 | E-JP-015·016 | [일본냉동공조공업회(JRAIA) 국내 수요 통계](https://www.jraia.or.jp/statistic/250302_domestic.pdf). 14:13과 17:00 모두 「メンテナンスのお知らせ」. |
+| 403, 실시간 원자료 미확인 | E-JP-010~012·017~019 | UN Comtrade 공개 API의 [일본 에어컨 수입](https://comtradeapi.un.org/public/v1/preview/C/M/HS?reporterCode=392&period=202609&cmdCode=841510&flowCode=M)·[한국 ABS 수출](https://comtradeapi.un.org/public/v1/preview/C/M/HS?reporterCode=410&period=202512&cmdCode=390330&flowCode=X) 응답은 `Out of call volume quota`. |
+
+### S3가 직접 확인한 원문과 대체 자료
+
+| 카드 | 직접 확인한 내용 | 질의응답에서 열 자료 |
+|---|---|---|
+| E-JP-015·016 | Safari에서 JRAIA 카드 URL에 점검 공지가 떴다. 공업회는 보안 대책으로 사이트를 일시 중지했고 안전성 확인 후 재개 시기를 다시 알린다고 밝혔다. 종료 예정 일시는 공지에 없다. | 원문 주소가 복구될 때까지 아래 저장표와 대체 PDF를 쓴다. [JRAIA 점검 공지가 뜬 주소](https://www.jraia.or.jp/statistic/250302_domestic.pdf) |
+| E-JP-015 과거 실적 | 검색 도구가 이전에 수집한 JRAIA 2026년 2월판과 같은 기관의 2025년 2월판에서 2019~2023회계연도 국내 출하를 대조했다. 순서대로 9,572,999 → 10,097,013 → 9,291,753 → 9,145,710 → 8,775,323대다. 2025년판 주소도 직접 요청하면 503이었다. | 정확한 대수는 [저장한 연도별 통계](../data/series/japan_rac_shipments_fy_jraia.csv). Safari에서 열린 히트펌프·축열센터 자료집은 JRAIA를 출처로 명시하고 각각 9,573·10,097·9,292·9,146·8,775천 대로 싣는다. [자료집 9번 표, PDF 14쪽](https://www.hptcj.or.jp/download/assets/pdf/DataBook_2024.pdf#page=14) · [JRAIA 2025년판](https://www.jraia.or.jp/statistic/2502SH3_domestic.pdf) |
+| E-JP-016 연간 전망 | JRAIA 2026년 2월판의 2026회계연도 전망은 9,900,000대다. 일본전기공업회(JEMA)의 2026년 3월 자료도 JRAIA 발표 대수를 사용했다고 밝히며 룸에어컨 연간 전망을 9,900천 대, 전년도 추정치 대비 102.6%로 표기한다. | E-JP-016 보조 링크로 제안한다. PDF 6쪽에서 ‘ルームエアコン’ 행과 ‘2026年度 見通し’ 합계 열을 본다. [JEMA 출하 수량표](https://www.jema-net.or.jp/stat/evefa200000038jm-att/2026mitoshi_data.pdf#page=6) |
+| E-JP-101·220·303 | Safari에서 E-JP-101의 경제산업성 위탁 가전 재활용 시장 조사 보고서(2022년 2월)와 E-JP-220·303의 2019년 생산동태통계연보 기계편 표지·본문이 각각 열렸다. | 위 표의 카드 URL 두 개를 연다. 연보의 제조사 수치는 [저장한 2019년 월별 통계](../data/series/jp_ac_tax_hike_2019_meti.csv)로도 제시할 수 있다. |
+| E-JP-026 | Safari에서 카드 URL은 경제산업성의 ‘지정한 페이지 또는 파일이 존재하지 않습니다’ 안내로 끝났다. 같은 부처 작업반의 별도 PDF에서 2022년 2월 8일 보고서 제목과 참고 2의 일반지역·기존 치수 규정형 수치(4.0kW 34.7%, 2.2~3.2kW 해당 기종 13.8%)를 확인했다. | E-JP-026의 대체 주소로 제안한다. [경제산업성 작업반 보고서](https://www.meti.go.jp/shingikai/enecho/shoene_shinene/sho_energy/air_denki/pdf/20220208_1.pdf) |
+| E-JP-027 | Safari에서도 판매점의 접근 제한 안내가 떠서 기사 본문 실시간 열람은 미확인이다. | 판매점 문구는 [출처별 대조표](conflicts.md)를 쓰고, 규정의 적용 단위는 E-JP-100의 고시를 연다. |
+| E-JP-010~012·017~019 | 웹에서 UN 공식 조회 화면의 품목·기간·신고국·상대국 입력란을 확인했다. API의 실시간 결과는 미확인이다. | 저장한 [일본 수입 월별표](../data/series/jp_ac_imports_monthly_by_origin_comtrade.csv)·[연간표](../data/series/jp_ac_imports_annual_by_origin_comtrade.csv) 또는 [한국 ABS 수출 월별표](../data/series/kr_abs_exports_monthly_by_partner_comtrade.csv)를 먼저 보여 주고 [UN 공식 조회 화면](https://comtrade.un.org/en/trade-statistics)에서 조회 조건을 짚는다. E-JP-019의 상관계수에는 [일본 내 생산 월별표](../data/series/japan_ac_production_monthly_meti.csv)도 쓰인다. |
+
+### 발표 직전 점검에 옮길 두 묶음 (S6용)
+
+- **바로 열기** — 시연 ③에서는 E-JP-023·024의 [nippon.com 기사](https://www.nippon.com/ja/articles/-/54250)를 한 번만 연다. 규정 질문은 [E-JP-100 고시](https://www.enecho.meti.go.jp/category/saving_and_new/saving/enterprise/equipment/pdf/02_aircon.pdf)를 연다.
+- 나머지 200 주소는 위 표의 카드에서 연다. E-JP-101과 E-JP-220·303도 Safari에서 확인한 카드 PDF를 연다.
+- **대체 자료 먼저** — E-JP-015·016은 [저장한 연도별 통계](../data/series/japan_rac_shipments_fy_jraia.csv)를 열고, 과거 실적은 [JRAIA 통계 재수록표](https://www.hptcj.or.jp/download/assets/pdf/DataBook_2024.pdf#page=14), 990만 대 전망은 [JEMA 수량표](https://www.jema-net.or.jp/stat/evefa200000038jm-att/2026mitoshi_data.pdf#page=6)로 보여 준다.
+- E-JP-026은 [경제산업성 작업반 별도 PDF](https://www.meti.go.jp/shingikai/enecho/shoene_shinene/sho_energy/air_denki/pdf/20220208_1.pdf), E-JP-027은 [판매점 문구와 공식 규정 대조표](conflicts.md)를 연다.
+- E-JP-010~012·017~019는 저장 통계를 먼저 연다. [UN 공식 조회 화면](https://comtrade.un.org/en/trade-statistics)에서 일본 신고 수입(HS 841510) 또는 한국 신고 수출(HS 390330)과 카드의 기간·상대국을 보여 준다.

@@ -1,14 +1,16 @@
 """채점기 자체의 회귀 검사. 가까운 수치를 서로 바꾸거나 같은 줄의 다른 행에서 빌려 올 수 없다."""
 import json
+import re
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.parse import unquote
 
 import pytest
 import yaml
 
-from sense27 import evidence, scenarios, tools
+from sense27 import evidence, scenarios, series, tools
 from sense27.agent_app import Conversation
 
 EVALS = Path(__file__).resolve().parents[1] / "evals"
@@ -16,7 +18,16 @@ grader = run_path(str(EVALS / "run_evals.py"))
 check_tool_answer = grader["check_tool_answer"]
 
 
-def test_claude_eval_reports_failed_provider_and_rejects_fallback(monkeypatch, capsys):
+@pytest.fixture
+def isolated_claude(tmp_path, monkeypatch):
+    from sense27 import claude_config
+
+    monkeypatch.setattr(claude_config, "PROJECT", tmp_path)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "fixture-model")
+
+
+def test_claude_eval_reports_failed_provider_and_rejects_fallback(isolated_claude, monkeypatch, capsys):
     client = Mock()
     client.messages.create.side_effect = RuntimeError("unreachable test provider")
     chat = Conversation(provider="anthropic", model="test-model", client=client)
@@ -910,3 +921,374 @@ def test_global_band_applies_to_every_scenario_and_persists(case_data, defect, b
     assert {f["turn"] for f in row["failures"]} == bad_turns
     if defect == "one_row_at_default":
         assert {f["turn"] for f in row["failures"] if "네 시나리오 모두에 판정 폭" in f["detail"]} == bad_turns
+
+
+def judgment_with_returned_period(name, args):
+    """보고서 채점의 양성 대조용. 시험 더블에서만 도구가 계산 기간을 명시적으로 반환한다."""
+    result = tools.dispatch(name, args)
+    if name == "judge_now" and result.get("decision", {}).get("now"):
+        start = series.shift(series.parse_ym(result["order_month"]), result["lead_months"])
+        result = {**result, "target_production_months": [series.ym(series.shift(start, i)) for i in range(3)]}
+    return result
+
+
+@pytest.mark.parametrize("case_id", ["R64", "R65", "R66"])
+def test_report_accepts_period_returned_by_this_turn(case_data, case_id):
+    row = evaluate_replies(case_data, case_id, {}, judgment_with_returned_period)
+    assert row["passed"], row["failures"]
+
+
+@pytest.mark.parametrize(("case_id", "defect", "kind"), [
+    ("R64", "extra_number", "number"), ("R65", "wrong_cutoff", "field"),
+    ("R66", "swap_row_actions", "field"), ("R67", "invent_window", "field"),
+    ("R68", "borrow_prior_amount", "number"), ("R68", "invent_decision", "field"),
+    ("R64", "swap_thresholds", "field"), ("R65", "extra_date", "number"),
+    ("R68", "invent_summary_decision", "field"), ("R66", "false_summary_decision", "field"),
+])
+def test_report_rejects_wrong_values_in_actual_cases(case_data, monkeypatch, case_id, defect, kind):
+    real_builder = grader["build_report"]
+
+    def altered(question, reply):
+        report = real_builder(question, reply)
+        if defect == "extra_number":
+            report["summary"] += " 추가 구매량은 987654321톤입니다."
+        elif defect == "wrong_cutoff":
+            report["as_of"] = report["as_of"].replace("생산 2026-03", "생산 2026-09")
+        elif defect == "swap_row_actions":
+            rows = report["tables"][0]["rows"]
+            assert rows[0][2] != rows[1][2]
+            rows[0][2], rows[1][2] = rows[1][2], rows[0][2]
+        elif defect == "invent_window":
+            report["tables"][0]["rows"][0][1] = "100.0"
+        elif defect == "borrow_prior_amount":
+            report["actions"].append("직전 지수는 112.7입니다.")
+        elif defect == "invent_decision":
+            report["decision"] = "앞당김"
+        elif defect == "invent_summary_decision":
+            report["summary"] += " 지금 발주 판정은 앞당김입니다."
+        elif defect == "false_summary_decision":
+            report["summary"] = report["summary"].replace("갈림입니다", "유지입니다") + " 갈림 시나리오를 비교했어요."
+        elif defect == "swap_thresholds":
+            items = next(s["items"] for s in report["sections"] if s["title"] == "적용한 발주 조건")
+            items[:] = [item.replace("115 이상", "85 이상").replace("85 이하", "115 이하") for item in items]
+        elif defect == "extra_date":
+            report["actions"].append("2039-12부터 적용합니다.")
+        return report
+
+    monkeypatch.setitem(grader["evaluate_case"].__globals__, "build_report", altered)
+    row = evaluate_replies(case_data, case_id, {}, judgment_with_returned_period)
+    assert not row["passed"]
+    assert any(f["type"] == kind and f["turn"] == len(row["turns"]) for f in row["failures"])
+
+
+def mock_messages(tool, args, *, fail_after_tool=False):
+    client = Mock()
+    marker = SimpleNamespace(type="text", text="모델이 지어낸 발주량 987654321톤")
+    request = SimpleNamespace(type="tool_use", name=tool, input=args, id="toolu_eval")
+    final = (RuntimeError(marker.text) if fail_after_tool else
+             SimpleNamespace(content=[marker], model="served-eval", stop_reason="end_turn"))
+    client.messages.create.side_effect = [SimpleNamespace(content=[marker, request], stop_reason="tool_use"), final]
+    return client
+
+
+@pytest.mark.parametrize(("tool", "args", "outcome"), [
+    ("judge_now", {"lead_months": 2}, "cached"),
+    ("search_evidence", {"stance": "counter", "limit": 2}, "additional"),
+    ("not_a_registered_tool", {}, "bad_tool"),
+    ("judge_now", {"lead_months": 3}, "bad_args"),
+    ("search_evidence", {"stance": "counter", "limit": 2}, "interrupted"),
+])
+def test_claude_tool_requests_match_the_screen_and_trace(isolated_claude, world_app, monkeypatch, tool, args, outcome):
+    from sense27 import agent_views
+
+    client = mock_messages(tool, args, fail_after_tool=outcome == "interrupted")
+    monkeypatch.setattr("anthropic.Anthropic", Mock(return_value=client))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-only")
+    app = world_app.selectbox(key="sense27_market").set_value("일본").run()
+    app.selectbox(key="sense27_product").set_value("가정용 에어컨").run()
+    question = "발주시차가 두 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"
+    local = Conversation(provider="offline").ask(question)
+    app.chat_input[0].set_value(question).run()
+    assert not app.exception and not app.error
+    session, = app.session_state["sense27_sessions"].values()
+    reply = session["turns"][-1]["reply"]
+    # 모델의 텍스트는 도구 요청 메시지와 마지막 응답 양쪽에 있다.
+    message = app.chat_message[-1]
+    screen = "\n".join(item.value for item in [*message.markdown, *message.caption])
+    assert "987654321" not in reply["answer"] + reply["note"] + screen
+    assert "앞당김" in screen and "112.7" in screen
+    assert client.messages.create.call_count == 2
+    block, = client.messages.create.call_args.kwargs["messages"][-1]["content"]
+    assert block["tool_use_id"] == "toolu_eval"
+    assert reply["trace"][:len(local["trace"])] == local["trace"]
+    extra = reply["trace"][len(local["trace"]):]
+    success = outcome in ("cached", "additional")
+    assert reply["provider"] == ("anthropic" if success else "offline")
+    assert reply.get("model") == ("served-eval" if success else None)
+    assert ("served-eval" in screen) == success
+    if not success:
+        assert reply["note"] and "오프라인" in screen
+    if outcome == "cached":
+        assert not extra
+        assert json.loads(block["content"]) == tools.dispatch(tool, args)
+    else:
+        call, = extra
+        assert (call["tool"], call["args"], call["result"]) == (tool, args, json.loads(block["content"]))
+        assert block["is_error"] == ("error" in call["result"]) == (outcome in ("bad_args", "bad_tool"))
+    if outcome == "additional":
+        result = tools.dispatch(tool, args)
+        assert extra[0]["result"] == result
+        assert reply["answer"] == local["answer"] + "\n\n" + agent_views.render(tool, result)
+        assert result["cards"][1]["id"] in screen
+    else:
+        assert reply["answer"] == local["answer"]
+
+
+def test_eval_cli_uses_claude_only_when_explicit(isolated_claude, monkeypatch, capsys):
+    client = mock_messages("observed_signals", {})
+    sdk = Mock(return_value=client)
+    monkeypatch.setattr("anthropic.Anthropic", sdk)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-only")
+    flags = ["--case", "G01", "--json"]
+    assert grader["main"](flags) == 0
+    offline = json.loads(capsys.readouterr().out)
+    assert offline["providers_used"] == {"offline": 1}
+    sdk.assert_not_called()
+    assert grader["main"]([*flags, "--provider", "anthropic", "--model", "requested-eval"]) == 0
+    online = json.loads(capsys.readouterr().out)
+    assert online["gate"] and online["providers_used"] == {"anthropic": 1}
+    assert online["results"][0]["turns"][0]["answer"] == offline["results"][0]["turns"][0]["answer"]
+    assert client.messages.create.call_args.kwargs["model"] == "requested-eval"
+    sdk.assert_called_once()
+
+
+def test_inactive_market_dispatches_no_analysis(isolated_claude, world_app, monkeypatch):
+    calls = Mock(wraps=tools.dispatch)
+    monkeypatch.setattr(tools, "dispatch", calls)
+    app = world_app.run()
+    app.selectbox(key="sense27_market").set_value("미국").run()
+    app.selectbox(key="sense27_product").set_value("가정용 에어컨").run()
+    assert not app.exception and any("서비스 준비 중" in m.value for m in app.info)
+    app.selectbox(key="sense27_market").set_value("일본").run()
+    assert not app.exception and app.selectbox(key="sense27_product").value is None
+    calls.assert_not_called()
+
+
+@pytest.mark.parametrize("lead", [0, 1, 3])
+def test_supply_workspace_judges_only_after_submit_with_selected_lead(isolated_claude, world_app, monkeypatch, lead):
+    calls = Mock(wraps=tools.dispatch)
+    monkeypatch.setattr(tools, "dispatch", calls)
+    app = world_app.selectbox(key="sense27_market").set_value("일본").run()
+    app.selectbox(key="sense27_product").set_value("가정용 에어컨").run()
+    app.radio(key="sense27_japan_workflow").set_value("공급 준비").run()
+    app.selectbox(key="sense27_lead_months").set_value(lead).run()
+    assert not any(c.args[0] == "judge_now" for c in calls.call_args_list)
+    next(b for b in app.button if b.label == "공급 준비 시점 판단").click().run()
+    assert not app.exception and not app.error
+    assert [c.args for c in calls.call_args_list if c.args[0] == "judge_now"] == [("judge_now", {"lead_months": lead})]
+    expected = tools.judge_now(lead_months=lead)
+    answer = app.chat_message[-1].markdown[0].value
+    assert expected["decision"]["now"] in answer and f"{lead}개월" in answer
+
+
+def check_comparison_cells(table, previous, current):
+    """공통 행은 네 경로에 각각 대조하고, 분리된 행은 두 기록에서 같은 ID로 찾는다."""
+    from pandas import Period
+
+    assert table["as_of"] == previous["as_of"]["production"] == current["as_of"]["production"]
+    assert table["order_month"] == previous["order_month"] == current["order_month"]
+    assert table["scope"] == f"{len(current['scenarios'])}개 시나리오"
+    sides = (previous, current)
+    rows = {r["항목"]: [r["직전 판정"], r["이번 판정"]] for r in table["rows"]}
+    assert len(rows) == len(table["rows"])
+    assert rows.pop("ABS 공급 준비") == [s["decision"]["now"] for s in sides]
+    assert rows.pop("발주시차") == [f"{s['lead_months']}개월" for s in sides]
+    if previous["lead_months"] != current["lead_months"]:
+        starts = [Period(s["order_month"], "M") + s["lead_months"] for s in sides]
+        periods = [re.findall(r"\d{4}-\d{2}", cell) for cell in rows.pop("대상 생산 기간")]
+        assert periods == [[str(start), str(start + 2)] for start in starts]
+        for result, period in zip(sides, periods):
+            for s in result["scenarios"]:
+                if "window_start" in s or "window_end" in s:
+                    assert period == [s["window_start"], s["window_end"]]
+    paths = [{row["id"]: row for row in s["scenarios"]} for s in sides]
+    assert paths[0].keys() == paths[1].keys()
+    for label, field, fmt in [
+        ("3개월 평균 생산지수", "window_index", ".1f"), ("판정 폭", "band_pct", "g"),
+        ("앞당김 기준선", "advance_threshold", "g"), ("축소 기준선", "reduce_threshold", "g"),
+        ("시나리오별 판정", "action_now", "s"),
+    ]:
+        shared = rows.pop(label, None)
+        for sid, path in paths[1].items():
+            pair = [group[sid][field] for group in paths]
+            if field == "action_now" and all(len({p[field] for p in group.values()}) == 1 for group in paths):
+                assert pair == [s["decision"]["now"] for s in sides]
+                continue
+            values = shared if shared is not None else rows.pop(f"{label} · {path['label']}")
+            suffix = "%" if field == "band_pct" else ""
+            assert values == [format(value, fmt) + suffix for value in pair]
+    assert not rows
+
+
+def test_previous_completed_judgment_all_cells_across_history(case_data):
+    from sense27.judgment_comparison import judgment_comparison
+
+    cases, _ = case_data
+    first, band, counter = cases["R17"]["turns"]
+    chat = Conversation()
+    turns = []
+    for query, expected_previous in [
+        (first, None), (counter, None), ("현재 시장 신호는?", None), (band, 0),
+        ("판정 폭을 8%로 바꾸면 지금 발주는?", 3), ("발주시차가 석 달이면요?", 4),
+        ("발주시차를 한 달로 줄이면 지금 발주는?", 5),
+        ("발주시차 3개월, 판정 폭을 15%로 바꾸면 지금 발주는?", 6),
+        ("2025년 8월 실적 기준, 발주시차 두 달이면 발주 판정은?", None),
+        ("2026년 3월 실적 기준, 발주시차 두 달이면 발주 판정은?", None),
+    ]:
+        turns.append({"question": query, "reply": chat.ask(query)})
+        table = judgment_comparison(turns, len(turns) - 1)
+        if expected_previous is None:
+            assert table is None
+        else:
+            assert table["previous_number"] == expected_previous
+            results = [next(c["result"] for c in t["reply"]["trace"] if c["tool"] == "judge_now")
+                       for t in (turns[expected_previous], turns[-1])]
+            check_comparison_cells(table, *results)
+
+
+@pytest.mark.parametrize("model_tools", [("observed_signals", "judge_now"), ("judge_now", "observed_signals")])
+def test_demo_comparison_with_claude_tool_order(isolated_claude, japan_app, monkeypatch, case_data, model_tools):
+    cases, _ = case_data
+    client = Mock()
+    requests = [SimpleNamespace(type="tool_use", id=name, name=name, input={}) for name in model_tools]
+    client.messages.create.side_effect = [
+        SimpleNamespace(content=requests, stop_reason="tool_use"),
+        SimpleNamespace(content=[], stop_reason="end_turn", model="fixture-model"),
+    ] * 2
+    monkeypatch.setattr("anthropic.Anthropic", Mock(return_value=client))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-only")
+    app = japan_app.selectbox(key="sense27_response_mode").set_value("Claude").run()
+    for q in cases["R17"]["turns"][:2]:
+        app.chat_input[0].set_value(q).run()
+    assert not app.exception and not app.error
+    current_session = next(s for s in app.session_state["sense27_sessions"].values() if s["turns"])
+    results = []
+    for t in current_session["turns"]:
+        assert t["reply"]["provider"] == "anthropic"
+        trace = t["reply"]["trace"]
+        names = [c["tool"] for c in trace]
+        assert "observed_signals" in names and not any("error" in c["result"] for c in trace)
+        results.append(trace[names.index("judge_now")]["result"])
+    assert client.messages.create.call_count == 4
+    frame, = [f.value for f in app.chat_message[-1].dataframe if "이번 판정" in f.value]
+    values = frame.set_index("항목")
+    assert values.loc["ABS 공급 준비"].tolist() == [r["decision"]["now"] for r in results]
+    assert values.loc["판정 폭"].tolist() == [f"{r['scenarios'][0]['band_pct']:g}%" for r in results]
+
+
+def test_counter_picker_uses_turn_order_and_never_requeries(isolated_claude, japan_app, monkeypatch, case_data):
+    cases, _ = case_data
+    first, _, question = cases["R17"]["turns"]
+    client = mock_messages("search_evidence", {"stance": "counter", "limit": 30})
+    monkeypatch.setattr("anthropic.Anthropic", Mock(return_value=client))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-only")
+    spy = Mock(wraps=tools.dispatch)
+    monkeypatch.setattr(tools, "dispatch", spy)
+    app = japan_app
+    # 먼저 오프라인 판정 턴에서 자동으로 붙은 반대 근거를 확인한다.
+    app.chat_input[0].set_value(first).run()
+    assert not any(p.label == "확인할 반대 근거" for p in app.selectbox)
+    app.selectbox(key="sense27_response_mode").set_value("Claude").run()
+    app.chat_input[0].set_value(question).run()
+    assert not app.exception and not app.error
+    session = next(s for k, s in app.session_state["sense27_sessions"].items() if "Claude" in k)
+    reply, = [t["reply"] for t in session["turns"]]
+    assert reply["provider"] == "anthropic"
+    cards = reply["trace"][0]["result"]["cards"]
+
+    def picker():
+        return next(p for p in app.selectbox if p.label == "확인할 반대 근거")
+
+    assert picker().value is None
+    assert [option.split(" · ", 1)[0] for option in picker().options] == [c["id"] for c in cards]
+    before = spy.call_count
+    for card in cards:
+        picker().set_value(card["id"]).run()
+        assert not app.exception and picker().value == card["id"]
+        message = app.chat_message[-1]
+        assert any(card["claim_ko"] == re.sub(r"\\([^\w\s])", r"\1", m.value) for m in message.markdown)
+        assert any(c.value.startswith(card["id"]) and card["url"] in unquote(c.value) for c in message.caption)
+    assert spy.call_count == before and client.messages.create.call_count == 2
+    next(b for b in app.button if b.label == "새 대화").click().run()
+    assert not any(p.label == "확인할 반대 근거" for p in app.selectbox)
+    assert not next(s for k, s in app.session_state["sense27_sessions"].items() if "Claude" in k)["turns"]
+
+
+@pytest.mark.parametrize("defect", [None, "판정 반복", "틀린 기준선", "공통 경로 설명 누락"])
+def test_reason_followup_checks_the_opening_against_this_turn(case_data, defect):
+    result = tools.judge_now(lead_months=2)
+    scenario = result["scenarios"][0]
+    threshold = scenario["advance_threshold"] if defect != "틀린 기준선" else scenario["reduce_threshold"]
+    text = f"판단 이유는 평균지수 {scenario['window_index']:.1f}가 기준선 {threshold:g}을 넘어 앞당김이라는 것입니다."
+    if defect != "공통 경로 설명 누락":
+        text += " 반동 시작 전이라 네 시나리오가 같은 생산 경로를 따릅니다."
+    reply = tool_reply(text, "judge_now", {"lead_months": 2})
+    if defect == "판정 반복":
+        # 런타임의 후속 질문 처리가 바뀌어도 원래 일반 판정 답변으로 오답을 재현한다.
+        reply = Conversation().ask(case_data[0]["R76"]["turns"][0])
+    row = evaluate_replies(case_data, "R76", {2: reply})
+    assert row["passed"] == (defect is None), row["failures"]
+    if defect is None:
+        swapped = text.replace("평균지수 112.7", "평균지수 110").replace("기준선 110", "기준선 112.7")
+        wrong = evaluate_replies(case_data, "R76", {2: {**reply, "answer": swapped}})
+        assert not wrong["passed"]
+
+
+def test_scoped_assumption_does_not_appear_as_a_common_judgment_change(case_data):
+    from sense27.judgment_comparison import judgment_comparison
+
+    first, band, _ = case_data[0]["R17"]["turns"]
+    chat = Conversation()
+    turns = [{"question": q, "reply": chat.ask(q)} for q in [
+        first, "빠른 반동 시나리오에서 늘어나는 물량 중 일본 내 생산 몫을 0.269로 바꾸면?", "지금 발주는?", band]]
+    change, = [c for c in turns[1]["reply"]["trace"] if c["tool"] == "what_if"]
+    assert change["args"]["scenario_id"] == "B_fast_from_april"
+    assert change["args"]["changes"] == [{"param": "domestic_share_up", "op": "set", "value": 0.269}]
+    assert judgment_comparison(turns, 1) is None
+    judged = [next(c for c in turns[n]["reply"]["trace"] if c["tool"] == "judge_now") for n in (0, 2, 3)]
+    assert judged[0]["result"] == judged[1]["result"]
+    assert judgment_comparison(turns, 2) is None
+    table = judgment_comparison(turns, 3)
+    assert table["previous_number"] == 2
+    check_comparison_cells(table, judged[1]["result"], judged[2]["result"])
+
+
+def test_legacy_judgment_history_compares_only_saved_fields(isolated_claude, world_app, case_data):
+    cases, _ = case_data
+    chat = Conversation()
+    turns = [{"question": q, "reply": chat.ask(q)} for q in cases["R17"]["turns"][:2]]
+    old = turns[0]["reply"]
+    for key in ("preview", "model"):
+        old.pop(key, None)
+    # 839b62a의 저장된 판정 행은 이 일곱 필드로 구성됐다.
+    result = old["trace"][0]["result"]
+    old_keys = ("id", "label", "compatible", "distance", "action_now", "window_index", "reduce_order_from")
+    result["scenarios"] = [{key: s[key] for key in old_keys} for s in result["scenarios"]]
+    world_app.session_state["sense27_sessions"] = {("오프라인", None): {"agent": chat, "turns": turns}}
+    app = world_app.selectbox(key="sense27_market").set_value("일본").run()
+    app.selectbox(key="sense27_product").set_value("가정용 에어컨").run()
+    assert not app.exception and not app.error
+    frame, = [f.value for f in app.chat_message[-1].dataframe if "이번 판정" in f.value]
+    assert set(frame["항목"]) == {"ABS 공급 준비", "발주시차", "3개월 평균 생산지수"}
+    assert frame.set_index("항목").loc["ABS 공급 준비"].tolist() == [result["decision"]["now"], "유지"]
+    next(s for s in app.sidebar.selectbox if s.label == "대화 기록").set_value(0).run()
+    assert not app.exception and not app.error
+
+
+def test_confidence_followup_accepts_a_replay_with_the_original_lead(case_data):
+    cases, _ = case_data
+    chat = Conversation()
+    chat.ask(cases["R81"]["turns"][0])
+    reply = chat.ask("2026년 5월부터 9월까지 과거 판정을 재생해 주세요.")
+    row = evaluate_replies(case_data, "R81", {2: reply})
+    assert row["passed"], row["failures"]

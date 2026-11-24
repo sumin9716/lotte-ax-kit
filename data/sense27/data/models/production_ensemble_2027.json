@@ -61,5 +61,17 @@
       "month": "2027-12",
       "production_units": 190119
     }
-  ]
+  ],
+  "test_months_under": 20,
+  "test_bias_pct": -12.42,
+  "test_bias_formula": "100 × Σ(예측 − 실적) ÷ Σ실적",
+  "q1_mean_index": 97.31,
+  "q1_baseline_years": [
+    2021,
+    2022,
+    2023,
+    2024
+  ],
+  "q1_mean_index_formula": "1~3월 각각의 월별 전망 대수(production_units) ÷ 기준 연도 동월 평균 생산 대수 × 100을 산술평균",
+  "evaluation_vintage": "현재 저장본으로 재생"
 }

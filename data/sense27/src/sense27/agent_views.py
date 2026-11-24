@@ -5,6 +5,9 @@ import re
 
 from .agent_conditions import RATIO_PARAMS
 
+INDEX_DISPLAY_NOTE = "지수는 소수 첫째 자리로 표시하며, 판정에는 반올림 전 값을 사용합니다."
+CLAUDE_ADDITIONAL = "Claude가 추가로 조회한 자료"
+
 
 def num(x, digits=1):
     return f"{x:,.{digits}f}".rstrip("0").rstrip(".") if digits else f"{x:,.0f}"
@@ -307,7 +310,7 @@ def judge_overview(r, *, user_band=False, changes=()):
             threshold_text = f"{threshold:.10g}" if threshold is not None else "미확인"
             line += f" {band_text} | {threshold_text} |"
         lines.append(line)
-    return summary + "\n\n" + "\n".join(lines) + "\n\n지수는 소수 첫째 자리로 표시하며, 판정에는 반올림 전 값을 사용합니다."
+    return summary + "\n\n" + "\n".join(lines) + "\n\n" + INDEX_DISPLAY_NOTE
 
 
 def judge(r, *, changes=()):

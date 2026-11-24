@@ -6,11 +6,19 @@ import pytest
 
 from sense27.agent_app import Conversation
 from sense27.report_data import build_report
+from sense27.report_pdf import build_report_pdf
 
 
 CURRENT = "발주시차 두 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"
 WIDER_BAND = "판정 폭을 15%로 바꾸면 지금 발주는?"
 HISTORICAL = "2026년 3월 실적 기준, 발주시차 두 달이면 발주 판정은?"
+
+
+def pdf_text(report):
+    from pypdf import PdfReader
+
+    pages = PdfReader(BytesIO(build_report_pdf(report))).pages
+    return "".join("".join(page.extract_text().split()) for page in pages)
 
 
 @pytest.mark.parametrize(("questions", "band"), [([CURRENT], 10), ([CURRENT, WIDER_BAND], 15), ([HISTORICAL], 10)])
@@ -74,7 +82,6 @@ def test_supply_briefing_without_order_judgment_does_not_invent_one():
 
 def test_downloadable_pdf_preserves_korean_paginated_rows_and_http_source_links():
     from pypdf import PdfReader
-    from sense27.report_pdf import build_report_pdf
 
     report = build_report(CURRENT, Conversation().ask(CURRENT))
     report["tables"] = [{"title": "납품 검토", "columns": ["행", "담당 부서"],
@@ -95,3 +102,83 @@ def test_downloadable_pdf_preserves_korean_paginated_rows_and_http_source_links(
              for page in reader.pages for annotation in page.get("/Annots", [])]
     assert safe_url in links
     assert all(not link or link.startswith(("http://", "https://")) for link in links)
+
+
+@pytest.mark.parametrize("saved_turn", [False, True], ids=["current", "prior-report-format"])
+def test_auxiliary_judgment_never_becomes_a_purchase_decision(saved_turn):
+    chat = Conversation()
+    for question in (CURRENT, WIDER_BAND, "빠른 반동 시나리오의 늘어나는 물량 중 일본 내 생산 몫을 0.269로 바꾸면?"):
+        chat.ask(question)
+
+    def report_for(question):
+        reply = chat.ask(question)
+        judge, = [t["result"] for t in reply["trace"] if t["tool"] == "judge_now"]
+        if saved_turn:
+            reply.pop("judgment_view")
+        report = build_report(question, reply)
+        return judge, report, pdf_text(report)
+
+    judge, report, text = report_for("B 시나리오의 반동은 언제 시작되나요?")
+    assert judge["decision"]["now"] == "앞당김" and not report["decision"] and not report["actions"]
+    assert "4월부터빠른반동·2027-04" in text and "첫실적공표월·2027-06" in text
+    assert all(s not in text for s in ("시나리오별발주판단", "123.6", "공급사와납기", "후속검토항목"))
+
+    judge, report, text = report_for("어느 시나리오에 가장 가까운가요?")
+    assert judge["decision"]["now"] == "유지" and not report["decision"] and not report["actions"]
+    assert "4개시나리오를서로구분할수없습니다" in text and "2027-06" in text
+    assert "관측으로좁혀짐" in text and "구분불가" in text and "시나리오별발주판단" not in text
+
+    _, report, text = report_for("지금 발주 판정은?")
+    assert report["decision"] == "유지" and "평균지수는112.7" in text and "후속검토항목" in text
+    _, report, text = report_for("어느 시나리오에 가장 가까운가요? 지금 발주 판정은?")
+    assert report["decision"] == "유지" and "현재판별상태" in text and "시나리오별발주판단" in text
+
+
+@pytest.mark.parametrize("wide", [False, True])
+def test_reduction_report_has_first_month_definition_and_last_checked_order(wide):
+    chat = Conversation()
+    chat.ask(CURRENT)
+    if wide:
+        chat.ask(WIDER_BAND)
+    question = "그럼 언제부터 줄여야 하나요?"
+    reply = chat.ask(question)
+    rows = next(c["result"]["scenarios"] for c in reply["trace"] if c["tool"] == "judge_now")
+    report = build_report(question, reply)
+    text = pdf_text(report)
+    assert "생산3개월평균지수가축소기준선이하가되는첫발주월" in text and "발주시차2개월" in text
+    assert all(s["path_end"] in text and s["reduce_checked_until"] in text for s in rows)
+    assert report["tables"][0]["rows"] == [[s["label"], s["reduce_order_from"] or "계산 기간에 없음"] for s in rows]
+    assert not report["decision"] and not report["actions"]
+    assert ("모든시나리오에서계산기간에축소를시작할발주월이없습니다" if wide else "2027-03") in text
+
+
+@pytest.mark.parametrize(("band", "decision", "high", "low"), [
+    ("12.705154", "앞당김", "112.705154", "87.294846"),
+    ("12.705155", "유지", "112.705155", "87.294845"),
+])
+def test_pdf_boundary_uses_unrounded_threshold_and_explains_display(band, decision, high, low):
+    question = f"발주시차 두 달, 판정 폭 {band}%면 지금 발주 판정은?"
+    report = build_report(question, Conversation().ask(question))
+    text = pdf_text(report)
+    assert report["decision"] == decision
+    assert f"판정폭{band}%·앞당김기준{high}이상·축소기준{low}이하" in text
+    assert "평균지수는112.7" in text and "판정에는반올림전값을사용합니다" in text
+
+
+def test_deferred_report_names_missing_observations_order_month_and_window():
+    question = "2025년 8월 실적 기준, 발주시차 두 달이면 발주 판정은?"
+    report = build_report(question, Conversation().ask(question))
+    text = pdf_text(report)
+    assert not report["decision"] and not report["actions"]
+    assert "판정보류" in text and "계산불가" in text and "계산기간에없음" not in text
+    assert "남은선구매기간의시장초과율" in text and "늘어나는물량중일본내생산이맡는몫" in text
+    assert "발주월2025-10·대상생산기간2025-12~2026-02" in text
+
+
+def test_split_purchase_decision_has_followup_checks():
+    question = "발주시차 세 달, 판정 폭 8%면 지금 발주 판정은?"
+    report = build_report(question, Conversation().ask(question))
+    text = pdf_text(report)
+    assert report["decision"] == "갈림"
+    assert "후속검토항목" in text and "판정이갈린조건과실제조달시차를확인합니다" in text
+    assert "실행사항" not in text and "발주확정시점을정합니다" not in text

@@ -183,3 +183,26 @@ def test_japan_workflows_and_download_follow_selected_turn_and_market(japan_app,
     assert not downloads
     app.selectbox(key="sense27_product").set_value("가정용 에어컨").run()
     assert not app.exception and app.get("download_button") and downloads[-1]["data"] == original
+
+
+def test_supply_preparation_previews_only_inherited_common_conditions(japan_app):
+    app = japan_app
+
+    def open_supply():
+        next(b for b in app.button if b.label == "분석 홈으로").click().run()
+        app.radio(key="sense27_japan_workflow").set_value("공급 준비").run()
+        assert not app.exception
+        return [c.value for c in app.caption if "이어지는 조건" in c.value]
+
+    app.chat_input[0].set_value("발주시차 두 달, 판정 폭 15%면 지금 발주는?").run()
+    app.chat_input[0].set_value("빠른 반동 시나리오의 늘어나는 물량 중 일본 내 생산 몫을 0.269로 바꾸면?").run()
+    caption, = open_supply()
+    assert "판정 폭 15%" in caption and "0.269" not in caption
+
+    app.chat_input[0].set_value("늘어나는 물량 중 일본 내 생산 몫을 0.269로 바꾸면 지금 발주는?").run()
+    caption, = open_supply()
+    assert all(s in caption for s in ("판정 폭 15%", "일본 내 생산이 맡는 몫 0.269", "새 대화"))
+    assert next(b for b in app.button if b.label == "공급 준비 시점 판단").disabled
+    next(b for b in app.sidebar.button if b.label == "새 대화").click().run()
+    app.radio(key="sense27_japan_workflow").set_value("공급 준비").run()
+    assert not app.exception and not any("이어지는 조건" in c.value for c in app.caption)

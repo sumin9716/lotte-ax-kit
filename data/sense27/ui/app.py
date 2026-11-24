@@ -41,7 +41,7 @@ VERIFICATION = {"brief": "대회 브리핑", "snippet_only": "검색 결과 발�
                 "page_fetched": "원문 열람", "verified_2pass": "독립 재검증 완료"}
 KIND = {"FACT": "사실", "ESTIMATE": "추정", "ASSUMPTION": "가정"}
 COLORS = ["#235b9b", "#c16b37", "#338776", "#805494"]
-REPORT_FORMAT_VERSION = 2
+REPORT_FORMAT_VERSION = 3
 
 # 1.40의 표 width는 픽셀만 받으며, 차트·버튼에는 width 인자가 없다.
 STRETCH = {"width": "stretch"}
@@ -54,7 +54,8 @@ TABLE_WIDTH = STRETCH if signature(st.dataframe).parameters["width"].default == 
 def workspace_style():
     st.html("""
     <style>
-    [data-testid="stMainBlockContainer"] {max-width: 68rem; padding-top: 2rem;}
+    [data-testid="stMainBlockContainer"] {max-width: 68rem;}
+    [data-testid="stMainBlockContainer"]:not(:has(.st-key-global-intro)) {padding-top: 2rem;}
     [data-testid="stSidebar"] h2 {letter-spacing: -.04em;}
     .st-key-global-intro h1, .st-key-japan-intro h1 {letter-spacing: -.045em; line-height: 1.18;}
     .st-key-global-intro, .st-key-japan-intro {
@@ -66,7 +67,7 @@ def workspace_style():
     }
     .st-key-market-signals [data-testid="stMetricValue"] {font-variant-numeric: tabular-nums;}
     @media (max-width: 700px) {
-        [data-testid="stMainBlockContainer"] {padding: 1.25rem 1rem 4rem;}
+        [data-testid="stMainBlockContainer"] {padding-inline: 1rem; padding-bottom: 4rem;}
     }
     </style>
     """)
@@ -249,13 +250,15 @@ def display_judgment_basis(text, basis):
     return "\n\n".join(paragraphs)
 
 
-def result_chart(tool, result, key, forecasts):
+def result_chart(tool, result, key, forecasts, *, inside_expander=False):
     if tool == "compare_scenarios":
         st.markdown("**시나리오별 일본 내 생산 지수** · 평년 동월 = 100")
         plot_monthly(result["months"], {s["label"]: s["index"] for s in result["scenarios"]}, "생산 지수", key)
         catalog = dispatch("list_scenarios")
         if "error" not in catalog:
-            with st.expander("시나리오별 가정 비교"):
+            with st.container() if inside_expander else st.expander("시나리오별 가정 비교"):
+                if inside_expander:
+                    st.markdown("**시나리오별 가정 비교**")
                 by_id = {s["id"]: s for s in catalog["scenarios"]}
                 rows = []
                 for p in catalog["parameters"]:
@@ -291,9 +294,15 @@ def render_turn(turn, number, mode):
             st.error(turn["failure"])
             return
         reply = turn["reply"]
-        trace = reply["trace"]
+        all_calls = reply["trace"]
+        claude = reply.get("claude", {})
+        rule_count = claude.get("rule_tool_count", len(all_calls))
+        trace = all_calls[:rule_count]
         cards, citations = evidence_for_turn(trace)
         answer, detail_text = reply["answer"], ""
+        additional = ""
+        if "rule_tool_count" in claude:
+            answer, _, additional = answer.partition(f"\n\n**{agent_views.CLAUDE_ADDITIONAL}**\n\n")
         judge_call = next((c for c in trace if c["tool"] == "judge_now" and "error" not in c["result"]), None)
         judgment = judge_call["result"] if judge_call else None
         judgment_changes = judge_call["args"].get("changes", []) if judge_call else []
@@ -381,9 +390,19 @@ def render_turn(turn, number, mode):
                     show_source(card)
                 for citation in citations:
                     st.caption(answer_markdown(citation))
-        if trace:
-            with st.expander(f"도구 호출 {len(trace)}회"):
-                for call in trace:
+        if additional:
+            with st.expander(agent_views.CLAUDE_ADDITIONAL):
+                extra_calls = [c for c in all_calls[rule_count:] if not c.get("trace_only")]
+                extra_cards, _ = evidence_for_turn(extra_calls)
+                st.markdown(answer_markdown(additional, [*cards, *extra_cards]))
+                for i, call in enumerate(extra_calls):
+                    if call["tool"] in charts and "error" not in call["result"]:
+                        result_chart(call["tool"], call["result"], f"extra-chart-{number}-{i}", {}, inside_expander=True)
+        if all_calls or claude:
+            with st.expander(f"도구 호출 {len(all_calls)}회"):
+                if claude:
+                    st.caption(f"Claude 왕복 {claude['round_trips']}회 · {claude['seconds']:.1f}초")
+                for call in all_calls:
                     st.markdown(f"**{TOOL_NAMES.get(call['tool'], call['tool'])}**")
                     st.json({"도구": call["tool"], "입력": call["args"], "출력": call["result"]}, expanded=False)
 
@@ -449,11 +468,25 @@ def japan_home(session):
     elif workflow == "공급 준비":
         st.subheader("소재 발주시차로 공급 시점 판단")
         st.write("수지 발주가 완제품 생산보다 몇 개월 앞서는지 입력하면, 해당 기간의 생산 전망으로 발주 시점을 판단합니다.")
-        spec = next((s for s in dispatch("list_scenarios").get("user_inputs", []) if s["name"] == "lead_months"), None)
+        catalog = dispatch("list_scenarios")
+        spec = next((s for s in catalog.get("user_inputs", []) if s["name"] == "lead_months"), None)
         if spec is None:
             st.warning("발주시차 입력 범위를 불러오지 못했습니다.")
             return
         low, high = spec["range"]
+        changes = session["agent"].context.changes
+        if changes:
+            labels = {p["param"]: p["label"] for p in catalog["parameters"]}
+            conditions = []
+            for change in changes:
+                param, value = change["param"], change["value"]
+                label = labels[param].removesuffix("(%)")
+                if change["op"] == "mult":
+                    value = f"{value:g}배"
+                elif param == "band_pct":
+                    value = f"{value:.10g}%"
+                conditions.append(f"{label} {value}")
+            st.caption(literal("이어지는 조건 · " + " · ".join(conditions) + ". 기본 조건으로 보려면 ‘새 대화’를 선택하십시오."))
         lead = st.selectbox("소재 발주시차", range(low, high + 1), index=None, key="sense27_lead_months",
                             format_func=lambda months: f"{months}개월", placeholder="현업 발주시차를 선택하세요")
         question = f"발주시차 {lead}개월이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?" if lead is not None else None
@@ -510,6 +543,27 @@ def result_actions(turn, number, session):
                     st.markdown(f"- {literal(action)}")
 
 
+def ask_with_progress(agent, question, mode):
+    if mode != "Claude":
+        with st.spinner("공개 자료와 계산 결과를 확인하고 있습니다."):
+            return agent.ask(question)
+    slot = st.empty()
+    status = slot.status("공개 자료를 조회하고 있습니다.", expanded=True)
+
+    def progress(stage, name):
+        if stage == "waiting":
+            status.update(label="Claude가 필요한 도구를 선택하고 있습니다.")
+        elif stage == "requested":
+            status.write(f"Claude 요청 · {TOOL_NAMES.get(name, '등록되지 않은 도구')}")
+        else:
+            status.write(f"도구 조회 · {TOOL_NAMES.get(name, '등록되지 않은 도구')}")
+
+    try:
+        return agent.ask(question, on_progress=progress)
+    finally:
+        slot.empty()
+
+
 def japan_ac_workspace(scope):
     # 다른 국가·품목으로 이동하면 숨겨진 위젯이 정리되므로 대화와 설정은 별도로 보관한다.
     api_key, configured_model = claude_settings()
@@ -555,8 +609,7 @@ def japan_ac_workspace(scope):
     if question:
         turn = {"question": question}
         try:
-            with st.spinner("공개 자료와 계산 결과를 확인하고 있습니다."):
-                turn["reply"] = session["agent"].ask(question)
+            turn["reply"] = ask_with_progress(session["agent"], question, mode)
             if turn["reply"].get("provider") == "anthropic":
                 turn["model"] = turn["reply"].get("model") or model or configured_model
         except Exception:
@@ -585,9 +638,9 @@ def japan_ac_workspace(scope):
         st.session_state.pop("sense27_displayed_answer", None)
         japan_home(session)
         return
-    result_actions(turns[number], number, session)
     with st.container(key=f"answer-turn-{number}"):
         render_turn(turns[number], number, mode)
+    result_actions(turns[number], number, session)
     start_at_question(session_key, number)
 
 

@@ -301,3 +301,71 @@ print("1~3월 평균지수 · 계절 평균, 혼합, 시나리오", f"{seasonal_
       f"{mean(paths['scenarios'][0]['index'][:3]):.2f}")
 # S1 표 계산 끝
 ```
+
+## 3장 방어 답변
+
+| 멘토 질문 | 30초 안에 말할 답 |
+|---|---|
+| 계절 평균의 오차가 가장 작은데 왜 발주에는 시나리오를 쓰나요? | 21개월 검증에서 계절 평균의 오차는 7.58%로 가장 작았습니다. 그래서 비교 기준으로 씁니다. 이 방법이 보는 2027년 1~3월 생산지수는 99.75입니다. 구매팀은 반동이 늦어지면 언제 준비 물량을 줄일지도 물어요. 빠른 반동의 시작을 4월에서 7월로 늦추면, 발주시차 두 달에서 첫 축소 발주월이 3월에서 5월로 옮겨집니다. |
+| LSTM을 더 조정하면 나아지지 않나요? 무엇을 해 보고 멈췄나요? | 은닉 유닛 수, 학습률, 드롭아웃, 최근 자료에 주는 가중치, 계절 평균과의 혼합 비중을 바꿔 봤습니다. 같은 21개월에서 오차는 16.43%에서 14.98%로 줄었고 계절 평균은 7.58%였습니다. 이미 결과를 본 기간이라 더 조정해도 새 기간의 성능은 알 수 없습니다. 다음 공표 실적으로 확인하겠습니다. |
+| 늘어난 판매 중 일본 내 생산 몫 14.5%는 어디서 왔고, 틀리면 발주도 바뀌나요? | 2025년 9월~2026년 9월 생산이 평년보다 267,240대, 제조사 판매가 1,842,784대 많았습니다. 두 초과분을 나눈 값이 14.5%예요. 평년은 2021~2024년 동월 평균이고, 이 비율이 이어진다고 가정했습니다. 몫을 10%로 낮추면 발주시차 두 달·판정 폭 10%에서 1~3월 지수는 112.71에서 108.76으로, 11월 발주는 앞당김에서 유지로 바뀝니다. |
+| 한 시점에서 아홉 달을 맞춰 보고 모형을 골랐다고 할 수 있나요? | 그 결과만으로 일반적인 정확도 순위는 정할 수 없습니다. 2025년 9월까지의 실적으로 그해 11월에 내다본 2026년 1~9월 오차는 선구매 모형 9.06%, 계절 평균 10.64%였습니다. 시나리오를 발주에 쓰는 이유는 생산 몫과 반동 가정을 바꿨을 때 어떤 발주 판단이 달라지는지 확인할 수 있기 때문입니다. |
+| 모두 7~9월 급증을 낮게 봤는데 2027년 1~3월을 왜 믿나요? | 여름 석 달의 생산 합계를 선구매 모형도 실적보다 11.02% 낮게 봤습니다. 내년 1~3월의 실제 생산은 아직 모릅니다. 평균지수 112.71에는 최근의 판매 초과율과 생산 몫이 이어진다는 조건이 들어 있어요. 네 경로가 이 조건을 공유하므로 지수도 같습니다. 새 생산·판매 실적이 나오면 두 비율과 발주 판정을 다시 계산합니다. |
+
+**답변 수치 재현.** 저장소 루트에서 실행한다. `SENSE27_RESULTS`는 동결된 실험 산출물 폴더다. 메인 작업 폴더에서 실행하면 `outputs/sense27`을 쓰고, S1 작업 폴더에서는 아래 경로를 쓴다. 백분율 오차는 월별 절대오차 합을 실적 합으로 나눈 값이고, 여름의 편향은 부호 있는 오차 합을 실적 합으로 나눈 값이다.
+
+```sh
+sed -n '/^# S1 방어 답변 계산 시작$/,/^# S1 방어 답변 계산 끝$/p' data/sense27/docs/digest_r1_eng.md |
+  SENSE27_RESULTS=../lotte-ax-kit/outputs/sense27 PYTHONPATH=data/sense27/src .venv/bin/python -B -
+```
+
+<details><summary>저장한 실험 결과와 현행 도구를 읽는 계산 코드</summary>
+
+```python
+# S1 방어 답변 계산 시작
+import json
+import os
+from pathlib import Path
+
+import pandas as pd
+from sense27 import tools
+
+results = Path(os.environ.get("SENSE27_RESULTS", "outputs/sense27"))
+bench = pd.read_csv(results / "forecast_benchmark/hindcasts.csv")
+rolling = pd.read_csv(results / "production_ensemble/rolling_backtest.csv")
+future = pd.read_csv(results / "production_ensemble/forecast_2027.csv").set_index("target_month")
+tuning = json.loads((results / "forecast_tuning/tuning.json").read_bytes())
+print("조정 후보와 선택", list(tuning["settings"]), tuning["residual_weights"], tuning["choices"]["lstm"]["model"])
+print("선택에 쓴 실적 마감과 재비교 상태", tuning["selection_target_through"], tuning["secondary_status"])
+
+def scores(rows, names):
+    for name in names:
+        error = rows[name] - rows["actual"]
+        total = rows["actual"].sum()
+        print(len(rows), name, f"WAPE {100 * error.abs().sum() / total:.2f}%",
+              f"편향 {100 * error.sum() / total:+.2f}%", "과소예측", int((error < 0).sum()))
+
+scores(rolling, ["seasonal_mean", "ensemble", "lstm_compact", "tree_original"])
+scores(bench[bench.target_month.isin(rolling.target_month)], ["attention_lstm"])
+nine = bench[bench.observation_origin.eq("2025-09") & bench.target_month.between("2026-01", "2026-09")]
+models = ["existing_prebuy_replay", "seasonal_mean", "attention_lstm", "boosted_tree"]
+scores(nine, models)
+scores(nine[nine.target_month.ge("2026-07")], models)
+
+paths = tools.compare_scenarios()
+normal = pd.Series(paths["baseline"], index=paths["months"])
+q1 = 100 * future.loc["2027-01":"2027-03", "seasonal_mean"] / normal.loc["2027-01":"2027-03"]
+print("계절 평균의 1~3월 평균지수", f"{q1.mean():.2f}")
+excess = tools.observed_signals("2026-09")["excess"]
+print(excess["window"], excess["basis"], excess["production_units"], excess["sales_units"],
+      excess["domestic_share"], excess["sales_excess_rate_last3"])
+for changes in ([], [{"param": "domestic_share_up", "op": "set", "value": 0.10}],
+                [{"param": "rebound_start", "op": "set", "value": "2027-07"}]):
+    rows = tools.judge_now(lead_months=2, as_of="2026-09", changes=changes)["scenarios"]
+    for row in rows:
+        print(changes, row["id"], row["band_pct"], f'{row["window_index"]:.2f}',
+              row["action_now"], row["reduce_order_from"])
+# S1 방어 답변 계산 끝
+```
+
+</details>

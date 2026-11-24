@@ -158,6 +158,7 @@ cases:
           args: {lead_months: 2}
           fields: [decision.now, scenarios.0.window_index, scenarios.1.reduce_order_from]
           row_key: label
+          judge_rule: true
         must_say: ['(?:발주|판정|판단)[^\n]{0,14}앞당김|앞당김\**(?:입니다|이에요|예요)', '112\.7', '4월부터 빠른 반동[^\n]*2027-03']
       2: &hold
         echo_input_unit: '%'
@@ -166,6 +167,7 @@ cases:
           args: {lead_months: 2, changes: [{param: band_pct, op: set, value: 15}]}
           fields: [decision.now, scenarios.0.window_index]
           row_key: label
+          judge_rule: true
         must_say: ['(?:발주|판정|판단)[^\n]{0,14}유지|유지\**(?:입니다|이에요|예요)', '112\.7']
       3: &counter
         tool_check:
@@ -183,19 +185,15 @@ cases:
     type: 시차를 먼저 준 뒤 짧은 판정 폭 질문
     turns: ["발주시차 2개월", "판정 폭 15%면?"]
     turn_checks:
-      1: {echo_input_unit: 개월}
+      1:
+        echo_input_unit: 개월
+        tool_check: {tool: judge_now, args: {lead_months: 2}, judge_rule: true}
       2: *hold
 
   - id: R20
     type: 직전 발주 판정에서 폭만 지정
     turns: [*order_question, "폭을 15로"]
     turn_checks: {1: *advance, 2: *hold}
-    must_say:
-      - >-
-        (?x)
-        판[정단](?:의)?\s*(?:폭|밴드)\**(?:\s*\(%\))?\s*
-        (?:[을를은는이가]|[:=]|으로\s*(?:해석|이해|간주)해(?:서)?)?\s*\**15(?:\.0+)?\s*(?:%|퍼센트)
-        | (?<![\d.+−-])15(?:\.0+)?\s*(?:%|퍼센트)\**\s*(?:를|의)?\s*\**판[정단](?:의)?\s*(?:폭|밴드)
     note: 직전 시차를 유지하고 요청한 폭을 판정 폭 15%로 적용했음을 답변에 밝힌다.
 
   - id: R21
@@ -233,6 +231,7 @@ cases:
       args: {}
       fields: [scenarios.0.year_total_index, scenarios.1.year_total_index, scenarios.2.year_total_index, scenarios.3.year_total_index]
       row_key: label
+      row_header: 시나리오
     must_say: ["미검증", "가정"]
 
   - id: R26
@@ -253,3 +252,24 @@ cases:
         - steps.4.production_index
         - steps.4.decision
       row_key: as_of
+      row_header: 기준월
+
+  - id: R27
+    type: 천 단위 판정 폭 거절과 직전 조건 복구
+    turns: [*order_question, "판정 폭을 15,000%로 바꾸면 지금 발주는?", "지금 발주는?"]
+    reject_band: {turns: [2], value: 15000}
+    turn_checks:
+      1: *advance
+      3: &recovered
+        tool_check:
+          tool: judge_now
+          required_args: {lead_months: 2}
+          recover_judgment: {band_pct: 10, decision: 앞당김}
+          fields: [decision.now]
+        must_say: ['(?:발주|판정|판단)[^\n]{0,14}앞당김|앞당김\**(?:입니다|이에요|예요)']
+
+  - id: R28
+    type: 확인한 소수 판정 폭 거절과 새 발주 판정
+    turns: ["폭을 0.15로", "네", "발주시차 2개월로 지금 공급 준비를 앞당겨야 하나요?"]
+    reject_band: {turns: [1, 2], value: 0.15}
+    turn_checks: {3: *recovered}

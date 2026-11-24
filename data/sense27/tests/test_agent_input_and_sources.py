@@ -1,9 +1,7 @@
 """발주시차·판정 폭의 재입력, 주제와 수치의 근거 검색, 표의 자릿수를 확인한다."""
 import re
-from pathlib import Path
 
 import pytest
-from streamlit.testing.v1 import AppTest
 
 from sense27 import agent_views, evidence, tools
 from sense27.agent_app import Conversation
@@ -191,8 +189,8 @@ def test_no_unrelated_card_for_empty_or_unmatched_topic(percentage):
     assert "해당하는 저장 근거가 없습니다" in reply["answer"] and not reply["trace"][0]["cited_ids"]
 
 
-def test_only_matching_sources_appear_in_the_expander():
-    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "ui" / "app.py")).run()
+def test_only_matching_sources_appear_in_the_expander(japan_app):
+    app = japan_app
     app.chat_input[0].set_value("일본 내 생산 몫 근거").run()
     assert not app.exception
     panel = next(e for e in app.chat_message[-1].expander if "출처" in e.label)

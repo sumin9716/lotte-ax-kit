@@ -1,7 +1,4 @@
 """시나리오별 사용자 가정과 전체 경로에 적용하는 발주 조건을 대조한다."""
-from pathlib import Path
-
-from streamlit.testing.v1 import AppTest
 
 from sense27 import tools
 from sense27.agent_app import Conversation
@@ -87,8 +84,8 @@ def test_common_judgment_changes_reach_every_scenario():
         assert local == ([{"param": "rebound_start", "op": "set", "value": "2027-07"}] if sid == B else [])
 
 
-def test_new_conversation_starts_with_default_forecasts():
-    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "ui" / "app.py")).run()
+def test_new_conversation_starts_with_default_forecasts(japan_app):
+    app = japan_app
     app.chat_input[0].set_value(CHANGE).run()
     app.chat_input[0].set_value(COMPARE).run()
     assert "2027-07 (사용자 가정 · 시나리오 기본값 2027-04)" in app.chat_message[-1].markdown[0].value

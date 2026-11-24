@@ -1,7 +1,9 @@
 """채점기 자체의 회귀 검사. 가까운 수치를 서로 바꾸거나 같은 줄의 다른 행에서 빌려 올 수 없다."""
+import json
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -12,6 +14,21 @@ from sense27.agent_app import Conversation
 EVALS = Path(__file__).resolve().parents[1] / "evals"
 grader = run_path(str(EVALS / "run_evals.py"))
 check_tool_answer = grader["check_tool_answer"]
+
+
+def test_claude_eval_reports_failed_provider_and_rejects_fallback(monkeypatch, capsys):
+    client = Mock()
+    client.messages.create.side_effect = RuntimeError("unreachable test provider")
+    chat = Conversation(provider="anthropic", model="test-model", client=client)
+    factory = Mock(return_value=chat)
+    monkeypatch.setattr("sense27.agent_app.Conversation", factory)
+    result = grader["main"](["--case", "G01", "--provider", "anthropic", "--model", "test-model", "--json"])
+    factory.assert_called_once_with(provider="anthropic", model="test-model")
+    assert client.messages.create.called
+    report = json.loads(capsys.readouterr().out)
+    assert result == 1 and not report["gate"] and report["passed"] == 0
+    assert report["provider"] == "anthropic" and report["providers_used"] == {"offline": 1}
+    assert report["failures_by_type"]["runtime"] == 1
 
 
 @pytest.mark.parametrize(("answer", "valid"), [

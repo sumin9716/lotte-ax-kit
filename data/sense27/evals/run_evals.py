@@ -957,8 +957,8 @@ def main(argv=None):
     parser.add_argument("--case", action="append", help="지정한 질문 ID만 평가, 여러 번 지정 가능")
     parser.add_argument("--cases", type=Path, default=ROOT / "evals/golden_questions.yaml",
                         help="질문 모음 YAML 경로, 기본 골든 16문항")
-    parser.add_argument("--provider", choices=("offline", "openai"), default="offline")
-    parser.add_argument("--model", help="OpenAI를 선택한 경우에만 사용")
+    parser.add_argument("--provider", choices=("offline", "anthropic"), default="offline")
+    parser.add_argument("--model", help="Claude에서 사용할 모델 ID (기본값은 서버 설정)")
     parser.add_argument("--json", action="store_true", help="답변·도구 인자를 포함한 JSON 보고서")
     parser.add_argument("--out", type=Path, help="보고서를 파일에도 저장")
     args = parser.parse_args(argv)
@@ -980,8 +980,8 @@ def main(argv=None):
         if missing:
             parser.error(f"없는 질문 ID: {', '.join(sorted(missing))}")
         cases = [c for c in cases if c["id"] in args.case]
-    if args.model and args.provider != "openai":
-        parser.error("--model은 --provider openai와 함께 사용")
+    if args.model and args.provider != "anthropic":
+        parser.error("--model은 --provider anthropic과 함께 사용")
     try:
         from sense27.agent_app import Conversation
     except ImportError as e:

@@ -4,8 +4,6 @@ import re
 from pathlib import Path
 from urllib.parse import unquote
 
-from streamlit.testing.v1 import AppTest
-
 from sense27 import agent_views, evidence, tools
 from sense27.agent_app import Conversation
 
@@ -29,8 +27,8 @@ def check_display_ranges(message):
         assert not re.search(r"(?<!\\)(?:\\\\)*~", element.value), element.value
 
 
-def test_sidebar_answers_use_literal_ranges():
-    app = AppTest.from_file(str(APP)).run()
+def test_sidebar_answers_use_literal_ranges(japan_app):
+    app = japan_app
     for label in ("최근 시장 신호", "시나리오별 생산 전망", "ABS 공급 준비 시점", "반대 근거"):
         next(b for b in app.sidebar.button if b.label == label).click().run()
         assert not app.exception and not app.error
@@ -41,12 +39,12 @@ def test_sidebar_answers_use_literal_ranges():
                 assert span in message.markdown[0].value
 
 
-def test_presentation_qa_answers_use_literal_ranges():
+def test_presentation_qa_answers_use_literal_ranges(japan_app):
     doc = (APP.parents[1] / "docs/05_시연_발표.md").read_text(encoding="utf-8")
     section = doc.split("\n## 2. ", 1)[1].split("\n## ", 1)[0]
     rows = [row.split("|")[1:3] for row in section.splitlines() if row.startswith("| ")][1:]
     assert rows
-    app = AppTest.from_file(str(APP)).run()
+    app = japan_app
     for order, question in rows:
         if order.strip() == "4":
             next(b for b in app.sidebar.button if b.label == "새 대화").click().run()
@@ -54,16 +52,16 @@ def test_presentation_qa_answers_use_literal_ranges():
             check_display_ranges(ask(app, turn))
 
 
-def test_two_generated_ranges_in_one_paragraph_are_escaped_once(monkeypatch):
+def test_two_generated_ranges_in_one_paragraph_are_escaped_once(monkeypatch, japan_app):
     monkeypatch.setattr(agent_views, "observed", lambda _: r"범위 1~2, 3~4와 이미 표시한 5\~6, 역슬래시 \\~.")
-    msg = ask(AppTest.from_file(str(APP)).run(), "최근 시장 상태는?")
+    msg = ask(japan_app, "최근 시장 상태는?")
     assert msg.markdown[0].value.startswith(r"범위 1\~2, 3\~4와 이미 표시한 5\~6, 역슬래시 \\\~.")
     check_display_ranges(msg)
 
 
-def test_all_evidence_cards_have_literal_ranges_in_answer_and_sources():
+def test_all_evidence_cards_have_literal_ranges_in_answer_and_sources(japan_app):
     cards = evidence.load_evidence()
-    app = AppTest.from_file(str(APP)).run()
+    app = japan_app
     msg = ask(app, " ".join(card["id"] for card in cards))
     text = msg.markdown[0].value
     panel = next(e for e in msg.expander if "출처" in e.label)
@@ -77,7 +75,7 @@ def test_all_evidence_cards_have_literal_ranges_in_answer_and_sources():
     check_display_ranges(msg)
 
 
-def test_card_markdown_symbols_are_literal_and_source_link_survives(monkeypatch):
+def test_card_markdown_symbols_are_literal_and_source_link_survives(monkeypatch, japan_app):
     cards = evidence.load_evidence()
     card = next(c for c in cards if c["id"] == "E-JP-304")
     raw = "가격 $10$ *중요* 기준_A ~ B"
@@ -87,7 +85,7 @@ def test_card_markdown_symbols_are_literal_and_source_link_survives(monkeypatch)
         card[field] = f"{label} {raw}"
     card["url"] = "https://example.org/~source/a_b?x=1&y=2"
     monkeypatch.setattr(evidence, "load_evidence", lambda: cards)
-    msg = ask(AppTest.from_file(str(APP)).run(), "다이킨도 2027년 반동을 예상하나요?")
+    msg = ask(japan_app, "다이킨도 2027년 반동을 예상하나요?")
     answer = msg.markdown[0].value
     assert "주장 " + literal in answer and "해설 " + literal in answer
     assert "발행처 " + literal in answer
@@ -101,8 +99,8 @@ def test_card_markdown_symbols_are_literal_and_source_link_survives(monkeypatch)
     check_display_ranges(msg)
 
 
-def test_demo_preview_history_sidebar_and_reset():
-    app = AppTest.from_file(str(APP)).run()
+def test_demo_preview_history_sidebar_and_reset(japan_app):
+    app = japan_app
     for question, decision, rule in zip(QUESTIONS[:2], ("앞당김", "유지"),
                                         ("판정 폭 10%, 110 이상이면 앞당김", "판정 폭 15%, 115 이상이면 앞당김")):
         msg = ask(app, question)
@@ -154,8 +152,8 @@ def test_index_display_keeps_decision_when_rounding_meets_threshold():
     assert result["scenarios"][0]["window_index"] == 109.96
 
 
-def test_tonnage_questions_show_readable_scenario_ranges_and_month_header():
-    app = AppTest.from_file(str(APP)).run()
+def test_tonnage_questions_show_readable_scenario_ranges_and_month_header(japan_app):
+    app = japan_app
     choice = ask(app, "대당 3kg, 발주시차 두 달로 계산해 주세요").markdown[0].value
     assert "A_demand_holds" not in choice and "remaining_excess_rate" not in choice
     assert "기본값" in choice and r"허용 범위 0.0\~1.0" in choice
@@ -164,8 +162,8 @@ def test_tonnage_questions_show_readable_scenario_ranges_and_month_header():
     assert "| 기준월 | 해당 월 일본 생산(대) | 생산지수 | 발주월 ABS 지수 | 발주월 ABS(톤) |" in result
 
 
-def test_followups_show_one_table_and_keep_evidence_collapsed():
-    app = AppTest.from_file(str(APP)).run()
+def test_followups_show_one_table_and_keep_evidence_collapsed(japan_app):
+    app = japan_app
     ask(app, QUESTIONS[0])
     for question, first_line, table, row in [
         ("축소는 언제부터?", "2027-03", "| 시나리오 | 축소 시작 발주월 |", "| 4월부터 빠른 반동 | 2027-03 |"),
@@ -181,8 +179,8 @@ def test_followups_show_one_table_and_keep_evidence_collapsed():
         assert any("E-JP-" in caption.value for caption in evidence.caption)
 
 
-def test_demo_reduction_after_evidence_and_after_new_chat():
-    app = AppTest.from_file(str(APP)).run()
+def test_demo_reduction_after_evidence_and_after_new_chat(japan_app):
+    app = japan_app
     for question in QUESTIONS:
         ask(app, question)
     answer = ask(app, "그럼 언제부터 줄여야 하나요?")
@@ -196,8 +194,8 @@ def test_demo_reduction_after_evidence_and_after_new_chat():
     assert "| 4월부터 빠른 반동 | 2027-03 |" in text and "사용자가 변경한 판정 폭" not in text
 
 
-def test_start_at_question_on_input_preset_history_and_reset():
-    app = AppTest.from_file(str(APP)).run()
+def test_start_at_question_on_input_preset_history_and_reset(japan_app):
+    app = japan_app
 
     def scroll_scripts():
         bodies = [e.proto.body for e in app.get("html")] + [e.proto.srcdoc for e in app.get("iframe")]
@@ -224,8 +222,8 @@ def test_start_at_question_on_input_preset_history_and_reset():
     assert len(scroll_scripts()) == 1
 
 
-def test_annual_indices_and_signed_change_on_screen_match_raw_tools():
-    app = AppTest.from_file(str(APP)).run()
+def test_annual_indices_and_signed_change_on_screen_match_raw_tools(japan_app):
+    app = japan_app
     msg = ask(app, "2027년 일본 내 생산은 어떻게 될까요?")
     for row in tools.compare_scenarios()["scenarios"]:
         assert f"| {row['label']} | {row['year_total_index']:.2f} |" in msg.markdown[0].value

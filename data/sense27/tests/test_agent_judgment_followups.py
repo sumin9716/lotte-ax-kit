@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from sense27 import agent_views, tools
+from sense27 import agent_views, claude_config, tools
 from sense27.agent_app import Conversation
 
 
@@ -134,30 +134,112 @@ def test_fit_reports_observed_axes_and_unresolved_axes(question, prior_judgment)
     assert not any(t["tool"] == "compare_scenarios" for t in reply["trace"])
 
 
+def tool_use(call_id, name, arguments):
+    return SimpleNamespace(type="tool_use", id=call_id, name=name, input=arguments)
+
+
 def model_requesting(name, arguments):
-    call = SimpleNamespace(type="function_call", name=name, arguments=json.dumps(arguments), call_id="test")
+    call = tool_use("toolu_test", name, arguments)
     client = Mock()
-    client.responses.create.side_effect = [SimpleNamespace(output=[call]), SimpleNamespace(output=[])]
+    client.messages.create.side_effect = [
+        SimpleNamespace(content=[call], stop_reason="tool_use"),
+        SimpleNamespace(content=[SimpleNamespace(type="text", text="모델이 임의로 쓴 내용")], stop_reason="end_turn"),
+    ]
     return client
+
+
+def tool_result(client):
+    message = client.messages.create.call_args.kwargs["messages"][-1]
+    assert message["role"] == "user"
+    block, = message["content"]
+    assert block["type"] == "tool_result" and block["tool_use_id"] == "toolu_test"
+    result = json.loads(block["content"])
+    assert block["is_error"] == ("error" in result)
+    return result
+
+
+def test_claude_returns_all_tool_results_across_message_rounds(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_MODEL", "configured-test-model")
+    client = Mock()
+    signals = tool_use("toolu_signals", "observed_signals", {})
+    catalog = tool_use("toolu_scenarios", "list_scenarios", {})
+    decision = tool_use("toolu_decision", "judge_now", {"lead_months": 2})
+    ungrounded = "근거 없는 수요 증가 999999톤"
+    client.messages.create.side_effect = [
+        SimpleNamespace(content=[signals, catalog], stop_reason="tool_use"),
+        SimpleNamespace(content=[decision], stop_reason="tool_use"),
+        SimpleNamespace(content=[SimpleNamespace(type="text", text=ungrounded)], stop_reason="end_turn",
+                        model="served-test-model"),
+    ]
+    reply = Conversation(provider="anthropic", client=client).ask(LEAD)
+    assert reply["provider"] == "anthropic" and not reply["note"]
+    assert reply["model"] == "served-test-model"
+    assert ungrounded not in reply["answer"]
+    assert client.messages.create.call_count == 3
+    request = client.messages.create.call_args.kwargs
+    assert request["model"] == "configured-test-model"
+    assert request["system"] and request["max_tokens"] > 0
+    assert request["tools"] == [
+        {"name": s["name"], "description": s["description"], "input_schema": s["parameters"]}
+        for s in tools.TOOL_SPECS
+    ]
+    messages = request["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant", "user", "assistant", "user"]
+    for message, calls in [(messages[2], [signals, catalog]), (messages[4], [decision])]:
+        assert [block["tool_use_id"] for block in message["content"]] == [call.id for call in calls]
+        for block, call in zip(message["content"], calls):
+            assert block["type"] == "tool_result" and block["is_error"] is False
+            assert json.loads(block["content"]) == tools.dispatch(call.name, call.input)
+
+
+def test_claude_explicit_model_overrides_configuration(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_MODEL", "configured-test-model")
+    client = model_requesting("judge_now", {"lead_months": 2})
+    chat = Conversation(provider="anthropic", model="session-test-model", client=client)
+    reply = chat.ask(LEAD)
+    assert reply["provider"] == "anthropic" and reply["model"] == "session-test-model"
+    assert client.messages.create.call_args.kwargs["model"] == "session-test-model"
+
+
+def test_claude_config_honors_env_over_project_file_and_pinned_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(claude_config, "PROJECT", tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+    assert claude_config.claude_settings() == ("", "claude-opus-5-5")
+    (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=file-test\nANTHROPIC_MODEL=file-model\n", encoding="utf-8")
+    assert claude_config.claude_settings() == ("file-test", "file-model")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "env-model")
+    assert claude_config.claude_settings() == ("", "env-model")
+
+
+def test_claude_error_falls_back_to_local_calculation_without_disclosing_error():
+    client = Mock()
+    client.messages.create.side_effect = RuntimeError("sensitive-error-marker")
+    reply = Conversation(provider="anthropic", model="test", client=client).ask(LEAD)
+    offline = Conversation().ask(LEAD)
+    assert reply["provider"] == "offline"
+    assert reply.get("model") is None and offline.get("model") is None
+    assert reply["answer"] == offline["answer"] and reply["trace"] == offline["trace"]
+    assert "오프라인" in reply["note"] and "sensitive-error-marker" not in str(reply)
 
 
 @pytest.mark.parametrize("arguments", [{"lead_months": 2}, {}, {"changes": []}])
 def test_online_judge_with_omitted_changes_returns_only_current_decision(arguments):
-    chat = Conversation(provider="openai", model="test", client=model_requesting("judge_now", {"lead_months": 2}))
+    chat = Conversation(provider="anthropic", model="test", client=model_requesting("judge_now", {"lead_months": 2}))
     chat.ask(LEAD)
     chat.client = model_requesting("judge_now", arguments)
     reply = chat.ask(BAND)
-    assert reply["provider"] == "openai"
+    assert reply["provider"] == "anthropic"
     assert "발주 판정은 **유지**" in reply["answer"] and "발주 판정은 **앞당김**" not in reply["answer"]
     assert judgment(reply)["args"] == {"lead_months": 2, "changes": CHANGES}
-    outputs = chat.client.responses.create.call_args.kwargs["input"]
-    result = json.loads(outputs[-1]["output"])
+    result = tool_result(chat.client)
     assert result["decision"]["now"] == "유지"
 
 
 @pytest.mark.parametrize("tool", ["run_forecast", "what_if"])
 def test_online_forecast_gets_the_same_changes_as_the_judgment(tool):
-    chat = Conversation(provider="openai", model="test", client=model_requesting("judge_now", {"lead_months": 2}))
+    chat = Conversation(provider="anthropic", model="test", client=model_requesting("judge_now", {"lead_months": 2}))
     chat.ask(LEAD)
     chat.client = model_requesting(tool, {"scenario_id": "B_fast_from_april"})
     reply = chat.ask(BAND)
@@ -173,31 +255,31 @@ def test_online_forecast_gets_the_same_changes_as_the_judgment(tool):
     ("judge_now", {"lead_months": 2, "changes": [{"param": "band_pct", "op": "set", "value": 10}]}),
 ])
 def test_online_incompatible_or_conflicting_call_returns_error_to_model(name, arguments):
-    chat = Conversation(provider="openai", model="test", client=model_requesting("judge_now", {"lead_months": 2}))
+    chat = Conversation(provider="anthropic", model="test", client=model_requesting("judge_now", {"lead_months": 2}))
     chat.ask(LEAD)
     chat.client = model_requesting(name, arguments)
     reply = chat.ask(BAND)
     assert "발주 판정은 **유지**" in reply["answer"] and "발주 판정은 **앞당김**" not in reply["answer"]
-    result = json.loads(chat.client.responses.create.call_args.kwargs["input"][-1]["output"])
+    result = tool_result(chat.client)
     assert "error" in result
 
 
 def test_online_current_judgment_rejects_unrequested_past_month():
-    chat = Conversation(provider="openai", model="test", client=model_requesting("judge_now", {"as_of": "2026-07"}))
+    chat = Conversation(provider="anthropic", model="test", client=model_requesting("judge_now", {"as_of": "2026-07"}))
     reply = chat.ask("발주시차 두 달이면 지금 공급 준비를 앞당겨야 하나요?")
     calls = [t for t in reply["trace"] if t["tool"] == "judge_now"]
     assert [t["args"] for t in calls if "error" not in t["result"]] == [{"lead_months": 2}]
-    assert "error" in json.loads(chat.client.responses.create.call_args.kwargs["input"][-1]["output"])
+    assert "error" in tool_result(chat.client)
     assert "112.7" in reply["answer"] and "104.4" not in reply["answer"]
 
 
 @pytest.mark.parametrize("tool", ["run_forecast", "what_if"])
 def test_online_selected_scenario_rejects_other_forecast(tool):
-    chat = Conversation(provider="openai", model="test", client=model_requesting("run_forecast", {"scenario_id": "B_fast_from_april"}))
+    chat = Conversation(provider="anthropic", model="test", client=model_requesting("run_forecast", {"scenario_id": "B_fast_from_april"}))
     chat.ask("빠른 반동 시나리오를 보여 주세요.")
     chat.client = model_requesting(tool, {"scenario_id": "A_demand_holds", **({"changes": []} if tool == "what_if" else {})})
     reply = chat.ask("그 시나리오의 생산 전망은?")
     assert "95.43" in reply["answer"] and "103.06" not in reply["answer"]
-    result = json.loads(chat.client.responses.create.call_args.kwargs["input"][-1]["output"])
+    result = tool_result(chat.client)
     assert "error" in result and "시나리오" in result["error"]
     assert [t["args"]["scenario_id"] for t in reply["trace"] if "scenario_id" in t["args"] and "error" not in t["result"]] == ["B_fast_from_april"]

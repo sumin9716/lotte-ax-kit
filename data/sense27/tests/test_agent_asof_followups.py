@@ -1,8 +1,6 @@
 """같은 기준월·가정의 후속 질문을 실적월별 judge_now 결과와 대조한다."""
-from pathlib import Path
 
 import pytest
-from streamlit.testing.v1 import AppTest
 
 from sense27 import agent_views, tools
 from sense27.agent_app import Conversation
@@ -60,7 +58,7 @@ def test_new_rebound_month_does_not_replace_observation_month():
                                        "changes": [{"param": "rebound_start", "op": "set", "value": "2027-08"}]}
 
 
-def test_past_surge_context_in_answer_and_screen():
+def test_past_surge_context_in_answer_and_screen(japan_app):
     chat = Conversation()
     chat.ask(SURGE)
     reply = chat.ask(WIDEN)
@@ -70,7 +68,7 @@ def test_past_surge_context_in_answer_and_screen():
         {"param": "band_pct", "op": "set", "value": 15},
     ]}
     assert call["result"]["decision"]["now"] == "유지"
-    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "ui" / "app.py")).run()
+    app = japan_app
     for q in (SURGE, WIDEN):
         app.chat_input[0].set_value(q).run()
     assert not app.exception

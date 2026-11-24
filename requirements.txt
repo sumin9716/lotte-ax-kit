@@ -8,4 +8,5 @@ matplotlib>=3.8
 openai>=1.60
 anthropic>=0.40
 python-dotenv>=1.0
+reportlab>=4.2
 -r data/sense27/requirements.txt

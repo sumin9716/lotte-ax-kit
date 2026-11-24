@@ -1,6 +1,7 @@
 """SENSE-27 본선 화면. 본선 폴더에서 streamlit run ui/app.py 로 실행한다."""
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sys
@@ -12,10 +13,13 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+PROJECT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT / "src"))
 
 from sense27 import agent_views
 from sense27.agent_app import Conversation
+from sense27.claude_config import claude_settings
+from sense27.markets import MARKET_CODES, PRODUCT_CODES
 from sense27.tools import dispatch
 
 
@@ -37,6 +41,7 @@ VERIFICATION = {"brief": "대회 브리핑", "snippet_only": "검색 결과 발�
                 "page_fetched": "원문 열람", "verified_2pass": "독립 재검증 완료"}
 KIND = {"FACT": "사실", "ESTIMATE": "추정", "ASSUMPTION": "가정"}
 COLORS = ["#235b9b", "#c16b37", "#338776", "#805494"]
+REPORT_FORMAT_VERSION = 2
 
 # 1.40의 표 width는 픽셀만 받으며, 차트·버튼에는 width 인자가 없다.
 STRETCH = {"width": "stretch"}
@@ -44,6 +49,27 @@ LEGACY_STRETCH = {"use_container_width": True}
 CHART_WIDTH = STRETCH if "width" in signature(st.altair_chart).parameters else LEGACY_STRETCH
 BUTTON_WIDTH = STRETCH if "width" in signature(st.button).parameters else LEGACY_STRETCH
 TABLE_WIDTH = STRETCH if signature(st.dataframe).parameters["width"].default == "stretch" else LEGACY_STRETCH
+
+
+def workspace_style():
+    st.html("""
+    <style>
+    [data-testid="stMainBlockContainer"] {max-width: 68rem; padding-top: 2rem;}
+    [data-testid="stSidebar"] h2 {letter-spacing: -.04em;}
+    .st-key-global-intro h1, .st-key-japan-intro h1 {letter-spacing: -.045em; line-height: 1.18;}
+    .st-key-global-intro, .st-key-japan-intro {
+        border-top: 4px solid #bd263e; padding-top: .8rem;
+    }
+    .st-key-result-actions {border-inline-start: 4px solid #bd263e;}
+    .st-key-market-signals [data-testid="stMetric"] {
+        background: var(--secondary-background-color); border-radius: .5rem; padding: .85rem 1rem;
+    }
+    .st-key-market-signals [data-testid="stMetricValue"] {font-variant-numeric: tabular-nums;}
+    @media (max-width: 700px) {
+        [data-testid="stMainBlockContainer"] {padding: 1.25rem 1rem 4rem;}
+    }
+    </style>
+    """)
 
 
 def plot_monthly(months, lines, unit, key):
@@ -79,10 +105,10 @@ def market_snapshot():
     dates = signal["as_of"]
     st.subheader("최근 시장 신호")
     st.caption(f"생산·판매·재고 {dates['production']} 기준  ·  수입 {dates['imports']} 기준")
-    production, sales, inventory = st.columns(3)
+    production, sales, inventory = st.container(key="market-signals").columns(3)
     production.metric("일본 내 생산 지수", signal["production"]["index"], help="최근 3개월 합계. 평년 동월 기준은 100입니다.")
     sales.metric("제조사 판매 지수", signal["sales"]["index"], help="생산과 같은 기간의 지수입니다. 제조사 판매에는 수입 수취분이 포함됩니다.")
-    inventory.metric("제조사 재고", f"{signal['inventory']['cover_months']}개월분", help=signal["inventory"]["basis"])
+    inventory.metric("제조사 재고 (개월분)", signal["inventory"]["cover_months"], help=signal["inventory"]["basis"])
     with st.expander("최근 1년의 일본 내 생산과 제조사 판매", expanded=True):
         lines = {}
         months = []
@@ -100,6 +126,29 @@ def market_snapshot():
         plot_monthly(months, lines, "대", "market-history")
         for citation in dict.fromkeys(citations):
             st.caption(answer_markdown(citation))
+
+
+def show_production_ensemble():
+    path = PROJECT / "data" / "models" / "production_ensemble_2027.json"
+    try:
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    with st.expander("2027년 일본 생산량 · 세 모델 혼합 전망"):
+        st.caption(f"일본 경제산업성(METI)의 4.0kW 이하 분리형 에어컨 실내기 생산량 · "
+                   f"{snapshot['observation_through']} 실적까지 반영 · {snapshot['issue_month']} 전망")
+        st.metric("2027년 연간 예상 생산량", f"{snapshot['annual_units']:,.0f}대")
+        weights = snapshot["weights_pct"]
+        st.write(f"트리 부스팅 {weights['tree']:.2f}% · 계절 평균 {weights['seasonal']:.2f}% · "
+                 f"Attention-LSTM {weights['lstm']:.2f}%")
+        st.caption(f"각 예측 시점에 알 수 있던 실적으로 가중치를 정해 {snapshot['evaluation_months']}개월을 검증했습니다. "
+                   f"물량가중 절대오차율(WAPE)은 혼합 모델 {snapshot['test_wape_pct']:.2f}%, "
+                   f"계절 평균 단독 {snapshot['seasonal_test_wape_pct']:.2f}%입니다. 낮을수록 정확합니다.")
+        rows = snapshot["months"]
+        plot_monthly([r["month"] for r in rows], {"혼합 전망": [r["production_units"] for r in rows]},
+                     "대", "production-ensemble-2027")
+        st.dataframe([{"월": r["month"], "예상 생산량(대)": round(r["production_units"])} for r in rows],
+                     hide_index=True, **TABLE_WIDTH)
 
 
 def series_citations(result):
@@ -234,7 +283,7 @@ def result_chart(tool, result, key, forecasts):
                      hide_index=True, **TABLE_WIDTH)
 
 
-def render_turn(turn, number):
+def render_turn(turn, number, mode):
     with st.chat_message("user"):
         st.write(turn["question"])
     with st.chat_message("assistant"):
@@ -268,6 +317,12 @@ def render_turn(turn, number):
         st.markdown(answer_markdown(answer, cards))
         if reply.get("note"):
             st.caption(answer_markdown(reply["note"]))
+        if reply.get("provider") == "anthropic":
+            served_model = reply.get("model") or turn.get("model")
+            status = "Claude API · 도구 조회 완료"
+            st.caption(f"{status} · {literal(served_model)}" if served_model else status)
+        elif mode == "Claude" and not reply.get("note"):
+            st.caption("앱에서 저장된 자료로 답했습니다.")
         charts = ("compare_scenarios", "what_if", "run_forecast", "judge_replay")
         changes = {c["result"]["after"]["scenario"]["label"]: c for c in trace
                    if c["tool"] == "what_if" and "after" in c["result"]}
@@ -360,61 +415,227 @@ def start_at_question(session_key, number):
         html(script, height=0)
 
 
-def main():
-    st.set_page_config(page_title="SENSE-27 · 일본 에어컨 수요와 ABS 공급", page_icon="📈", layout="centered")
+def queue_question(session, question):
+    session["pending_question"] = question
+
+
+def open_analysis_view(session, home):
+    session["show_home"] = home
+
+
+def japan_home(session):
+    with st.container(key="japan-intro"):
+        st.caption("일본  /  가정용 에어컨  /  첨단소재 SCM")
+        st.title("에어컨 수요와 ABS 공급")
+        st.write("최근 생산과 판매를 확인하고, 2027년 수요 반동에 대비해 소재 발주를 언제 조정할지 검토합니다.")
+    if session["turns"]:
+        st.button("보던 답변으로 돌아가기", on_click=open_analysis_view, args=(session, False))
+    workflow = st.radio("분석 업무", ["시장 개요", "시나리오 비교", "공급 준비", "근거 조회"],
+                        horizontal=True, key="sense27_japan_workflow")
+    if workflow == "시장 개요":
+        market_snapshot()
+        st.button("시장 신호 해석하기", type="primary", on_click=queue_question,
+                  args=(session, QUESTIONS["최근 시장 신호"]))
+        show_production_ensemble()
+    elif workflow == "시나리오 비교":
+        st.subheader("2027년 생산 전망 비교")
+        st.write("선구매가 얼마나 컸고 반동이 언제 시작되는지에 따라 월별 생산이 달라집니다.")
+        catalog = dispatch("list_scenarios")
+        if "scenarios" in catalog:
+            st.dataframe([{"시나리오": s["label"], "수요 가정": s["story"]} for s in catalog["scenarios"]],
+                         hide_index=True, **TABLE_WIDTH)
+        st.button("시나리오별 전망 계산", type="primary", on_click=queue_question,
+                  args=(session, QUESTIONS["시나리오별 생산 전망"]))
+    elif workflow == "공급 준비":
+        st.subheader("소재 발주시차로 공급 시점 판단")
+        st.write("수지 발주가 완제품 생산보다 몇 개월 앞서는지 입력하면, 해당 기간의 생산 전망으로 발주 시점을 판단합니다.")
+        spec = next((s for s in dispatch("list_scenarios").get("user_inputs", []) if s["name"] == "lead_months"), None)
+        if spec is None:
+            st.warning("발주시차 입력 범위를 불러오지 못했습니다.")
+            return
+        low, high = spec["range"]
+        lead = st.selectbox("소재 발주시차", range(low, high + 1), index=None, key="sense27_lead_months",
+                            format_func=lambda months: f"{months}개월", placeholder="현업 발주시차를 선택하세요")
+        question = f"발주시차 {lead}개월이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?" if lead is not None else None
+        st.button("공급 준비 시점 판단", type="primary", disabled=lead is None, on_click=queue_question,
+                  args=(session, question))
+    else:
+        st.subheader("근거와 원문 조회")
+        keyword = st.text_input("근거 검색어", key="sense27_evidence_query", placeholder="예: 재고, 보조금, METI")
+        keyword = keyword.strip()
+        if keyword:
+            found = dispatch("search_evidence", {"query": keyword, "limit": 6})
+            if "error" in found:
+                st.warning("근거 자료를 불러오지 못했습니다.")
+            elif not found["cards"]:
+                st.info("검색 결과가 없습니다. 다른 통계명이나 기관명을 입력해 보세요.")
+            for card in found.get("cards", []):
+                with st.expander(f"{card['id']} · {card['publisher']}"):
+                    st.write(literal(card["claim_ko"]))
+                    show_source(card)
+        else:
+            st.caption("통계명이나 기관명을 입력하면 관련 근거와 원문 출처를 확인할 수 있습니다.")
+        st.button("반대 근거로 판단 점검", on_click=queue_question, args=(session, QUESTIONS["반대 근거"]))
+
+
+def result_actions(turn, number, session):
+    with st.container(border=True, key="result-actions"):
+        st.caption(f"구매 검토  /  분석 기록 {number + 1}")
+        download, home = st.columns(2)
+        home.button("분석 홈으로", on_click=open_analysis_view, args=(session, True), **BUTTON_WIDTH)
+        if "reply" not in turn:
+            return
+        try:
+            if turn.get("report_format_version") != REPORT_FORMAT_VERSION or "report_pdf" not in turn:
+                from sense27.report_data import build_report
+                from sense27.report_pdf import build_report_pdf
+
+                reply = turn["reply"]
+                effective_model = (reply.get("model") or turn.get("model")) if reply.get("provider") == "anthropic" else None
+                report = build_report(turn["question"], reply, model=effective_model)
+                turn["report_pdf"] = build_report_pdf(report)
+                turn["report_actions"] = report.get("actions", [])
+                turn["report_format_version"] = REPORT_FORMAT_VERSION
+            with download:
+                st.download_button("구매 검토 보고서 PDF 다운로드", data=turn["report_pdf"],
+                                   file_name=f"SENSE-27_JP_구매검토_{number + 1:02d}.pdf",
+                                   key=f"sense27_report_pdf_{number}", mime="application/pdf",
+                                   type="primary", **BUTTON_WIDTH)
+        except Exception:
+            logging.getLogger(__name__).exception("SENSE-27 PDF 생성 실패")
+            st.warning("이 답변의 PDF를 생성하지 못했습니다. 화면에서 답변과 근거를 확인할 수 있습니다.")
+        if turn.get("report_actions"):
+            with st.expander("후속 검토 항목"):
+                for action in turn["report_actions"]:
+                    st.markdown(f"- {literal(action)}")
+
+
+def japan_ac_workspace(scope):
+    # 다른 국가·품목으로 이동하면 숨겨진 위젯이 정리되므로 대화와 설정은 별도로 보관한다.
+    api_key, configured_model = claude_settings()
+    default_mode = "Claude" if api_key else "오프라인"
+    last_mode, last_model = st.session_state.get("sense27_claude_preferences", (default_mode, ""))
     with st.sidebar:
-        st.header("SENSE-27")
-        st.caption("롯데케미칼 첨단소재 · 공개 정보 분석")
         st.subheader("질문 선택")
         preset = None
         for label, question in QUESTIONS.items():
             if st.button(label, **BUTTON_WIDTH):
                 preset = question
         st.divider()
-        mode = st.selectbox("응답 방식", ["오프라인", "OpenAI"], help="오프라인은 저장된 자료와 규칙으로 답합니다.")
+        st.session_state.setdefault("sense27_response_mode", last_mode)
+        mode = st.selectbox("응답 방식", ["Claude", "오프라인"], key="sense27_response_mode",
+                            help="오프라인은 저장된 자료와 규칙으로 답합니다.")
         model = None
-        if mode == "OpenAI":
-            model = st.text_input("모델명", placeholder="서버의 OPENAI_MODEL 사용").strip() or None
-            st.caption("질문과 대화 맥락, 조회 결과가 설정된 OpenAI API로 전송됩니다.")
+        if mode == "Claude":
+            st.session_state.setdefault("sense27_claude_model", last_model)
+            last_model = st.text_input("모델명", key="sense27_claude_model", placeholder=configured_model).strip()
+            model = last_model or None
+            if api_key:
+                st.caption("Claude 호출 시 질문과 대화 맥락, 조회 결과가 Anthropic API로 전송됩니다.")
+            else:
+                st.warning("Claude를 사용하려면 .env에 ANTHROPIC_API_KEY를 입력하세요.")
+        st.session_state["sense27_claude_preferences"] = (mode, last_model)
         reset = st.button("새 대화", **BUTTON_WIDTH)
     sessions = st.session_state.setdefault("sense27_sessions", {})
-    session_key = (mode, model)
+    session_key = (*scope, mode, model)
+    # 국가·품목 선택을 도입하기 전의 세션은 모두 일본 가정용 에어컨 대화다.
+    legacy_key = (mode, model)
+    if legacy_key in sessions and session_key not in sessions:
+        sessions[session_key] = sessions.pop(legacy_key)
     if reset or session_key not in sessions:
-        provider = "openai" if mode == "OpenAI" else "offline"
+        provider = "anthropic" if mode == "Claude" else "offline"
         sessions[session_key] = {"agent": Conversation(provider=provider, model=model), "turns": []}
     session = sessions[session_key]
     # 기본 위치의 chat_input은 본문을 대화 끝으로 자동 스크롤한다.
     # 하단 영역을 직접 지정하면 입력창 위치를 유지하면서 본문을 독립적으로 읽을 수 있다.
     input_bar = st.bottom if hasattr(st, "bottom") else st.container()
     question = input_bar.chat_input("시장 신호, 반동 시나리오, 공급 준비 시점을 질문해 주십시오.")
-    question = preset or question
+    pending = session.pop("pending_question", None)
+    question = preset or question or pending
     if question:
         turn = {"question": question}
         try:
             with st.spinner("공개 자료와 계산 결과를 확인하고 있습니다."):
                 turn["reply"] = session["agent"].ask(question)
+            if turn["reply"].get("provider") == "anthropic":
+                turn["model"] = turn["reply"].get("model") or model or configured_model
         except Exception:
             logging.getLogger(__name__).exception("SENSE-27 대화 실행 실패")
             turn["failure"] = "이번 질문의 답변을 완료하지 못했습니다. 질문을 다시 보내거나 새 대화를 시작해 주십시오."
         session["turns"].append(turn)
+        session["show_home"] = False
     turns = session["turns"]
     if not turns:
         st.session_state.pop("sense27_displayed_answer", None)
-        st.caption("2027 수요 전망  /  일본 가정용 에어컨")
-        st.title("에어컨 수요와 ABS 공급")
-        market_snapshot()
+        japan_home(session)
         return
     number = len(turns) - 1
     if number:
         history_key = f"sense27_history_{session_key!r}"
         if question:
             st.session_state[history_key] = number
+        else:
+            st.session_state.setdefault(history_key, session.get("selected_turn", number))
         number = st.sidebar.selectbox("대화 기록", range(number, -1, -1),
                                       format_func=lambda i: f"{i + 1}. {turns[i]['question']}", key=history_key,
+                                      on_change=open_analysis_view, args=(session, False),
                                       help="이전 답변을 다시 볼 수 있습니다. 새 질문은 가장 최근 대화의 조건을 이어받습니다.")
+    session["selected_turn"] = number
+    if session.get("show_home"):
+        st.session_state.pop("sense27_displayed_answer", None)
+        japan_home(session)
+        return
+    result_actions(turns[number], number, session)
     with st.container(key=f"answer-turn-{number}"):
-        render_turn(turns[number], number)
+        render_turn(turns[number], number, mode)
     start_at_question(session_key, number)
+
+
+ANALYSIS_WORKSPACES = {("JP", "residential_ac"): japan_ac_workspace}
+
+
+def reset_product():
+    st.session_state["sense27_product"] = None
+
+
+def main():
+    st.set_page_config(page_title="SENSE-27 · 글로벌 시장 분석", page_icon="📈", layout="wide")
+    workspace_style()
+    with st.sidebar:
+        st.header("SENSE-27")
+        st.caption("롯데케미칼 첨단소재 · SCM 의사결정 지원")
+
+    if st.session_state.get("sense27_product") is None:
+        with st.container(key="global-intro"):
+            st.caption("롯데케미칼 첨단소재  /  공급망 분석")
+            st.title("글로벌 시장 분석")
+            st.write("국가·지역을 먼저 고른 뒤, 그 시장에서 분석할 품목을 선택하세요.")
+    country_column, product_column = st.columns(2)
+    market = country_column.selectbox("국가·지역", list(MARKET_CODES), index=None, key="sense27_market",
+                                      placeholder="국가·지역을 검색하거나 선택하세요", on_change=reset_product)
+    product = product_column.selectbox("분석 품목", list(PRODUCT_CODES), index=None, key="sense27_product",
+                                       disabled=market is None,
+                                       placeholder="국가·지역을 먼저 선택하세요" if market is None else "분석할 품목을 선택하세요")
+    if market is None:
+        supported = {country for country, _ in ANALYSIS_WORKSPACES}
+        available_markets = [label for label, code in MARKET_CODES.items() if code in supported]
+        st.caption(f"현재 분석 가능한 국가·지역 · {', '.join(available_markets)}")
+        return
+    country_code = MARKET_CODES[market]
+    if product is None:
+        available = [label for label, code in PRODUCT_CODES.items() if (country_code, code) in ANALYSIS_WORKSPACES]
+        if available:
+            st.caption(f"{market}에서 현재 분석 가능한 품목 · {', '.join(available)}")
+        else:
+            st.info(f"{market} 시장은 현재 서비스 준비 중입니다.")
+        return
+    scope = (country_code, PRODUCT_CODES[product])
+    workspace = ANALYSIS_WORKSPACES.get(scope)
+    if workspace:
+        workspace(scope)
+    else:
+        st.title(f"{market} · {product}")
+        st.info("현재 서비스 준비 중입니다.")
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ tmux list-panes -t "$S" -F '#{pane_id} #{pane_pid} #{pane_index}' | while read -
   args=$(ps -o args= -p "$pid" 2>/dev/null)
   name=$(printf '%s' "$args" | sed -nE 's/.*--agent-name ([^ ]+).*/\1/p')
   case "$name" in
-    data-engineer) t="자료 담당" ;; model-engineer) t="예측 담당" ;; app-engineer) t="화면·Agent 담당" ;;
+    data-model-engineer) t="자료·예측 담당" ;; app-engineer) t="화면·Agent 담당" ;;
     "") [ "$idx" = 1 ] && t="리드" || t="" ;; *) t="$name" ;;
   esac
   [ -n "$t" ] && tmux select-pane -t "$id" -T "$t"

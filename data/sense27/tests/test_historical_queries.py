@@ -123,6 +123,28 @@ def test_data_period_is_distinct_from_what_was_published_by_that_date():
     assert reply["trace"] == [] and "공표" in reply["answer"]
 
 
+def test_october_shipments_use_jema_and_distinguish_ratio_from_growth():
+    reply = Conversation().ask("일본의 2026년 10월 가정용 에어컨 출하는 전년 동월의 몇 %였나요?")
+    assert all(text in reply["answer"] for text in ("751,000대", "전년 동월의 158.7%", "+58.7%", "E-JP-013"))
+    assert "제조사 판매지수" not in reply["answer"]
+
+
+@pytest.mark.parametrize("question", [
+    "2026-09 일본 에어컨 출하는?", "2026년 10월 일본 4.0kW 이하 에어컨 출하는?",
+    "2025년 10월 일본 룸에어컨 출하는?", "중국의 2026년 10월 에어컨 출하는?",
+])
+def test_shipments_do_not_substitute_a_different_date_scope_or_market(question):
+    reply = Conversation().ask(question)
+    assert "없습니다" in reply["answer"] and "158.7%" not in reply["answer"]
+    assert not reply["trace"]
+
+
+def test_2019_case_does_not_set_the_2027_payback_rate():
+    reply = Conversation().ask("2019년 사례로 2027년 반납률을 정할 수 있나요?")
+    assert {call["tool"] for call in reply["trace"]} == {"get_evidence"}
+    assert all(text in reply["answer"] for text in ("E-JP-220", "E-JP-101", "2027년 반납률을 정할 수 없습니다", "시나리오 가정"))
+
+
 @pytest.mark.parametrize("question", ["2023년 생산지수는?", "2023년 일본 에어컨 시장 현황은?"])
 def test_year_only_market_or_index_never_uses_the_latest_month(question):
     reply = Conversation().ask(question)

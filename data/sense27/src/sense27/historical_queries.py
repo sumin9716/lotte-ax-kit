@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import re
 
+from . import series
 from .agent_views import num, render
 
 
 METRICS = {"생산": "jp_production", "판매": "jp_sales", "재고": "jp_inventory",
-           "수입": "jp_imports", "수출": "kr_abs_exports"}
+           "수입": "jp_imports", "수출": "kr_abs_exports", "출하": "jema_shipments"}
 YEAR = r"(?<!\d)((?:19|20)\d{2})(?!\d)"
 MONTH = re.compile(r"(\d{1,2})\s*월")
 COUNTRIES = {r"세계|전체\s*(?:ABS\s*)?수출|한국\s*전체|모든\s*국가": ("World", "전 세계"),
@@ -123,15 +124,46 @@ def _describe(result, partner_label, monthly, yoy):
     return "\n".join(lines)
 
 
+def _shipments(turn, start, end):
+    period = start if start == end else f"{start}..{end}"
+    if not any(row["period"].split()[0] == period for row in series.shipments_latest()):
+        return f"{period}의 일본 가정용 룸에어컨 출하 대수와 전년비는 저장된 JEMA 월보에서 확인할 수 없습니다."
+    # 과거에 묻지 않은 최신 생산·판매 정보가 섞이지 않도록, 대응하는 공업회 집계만 표시한다.
+    report = turn.call("observed_signals")
+    row = next((row for row in report.get("shipments_latest", []) if row["period"].split()[0] == period), None)
+    if row is None:
+        return f"{period}의 JEMA 출하 자료를 확인할 수 없습니다."
+    ratio = row["yoy_ratio_pct"]
+    comparator = "전년 동월" if start == end else "전년 동기"
+    answer = (f"{period} 일본 가정용 룸에어컨 국내 출하는 {num(row['units_thousand'] * 1000, 0)}대입니다. "
+              f"{comparator}의 {ratio:.1f}%이며, 증감률은 {ratio - 100:+.1f}%입니다.")
+    return answer + turn.citations(["E-JP-013"])
+
+
 def historical_answer(turn, question, forecast_year):
     foreign = "|".join(country[1] for country in COUNTRIES.values() if country[0] not in ("Japan", "World"))
     if re.search(rf"(?:{foreign}|한국|미국|대만|브라질|러시아)(?:의|산|에서|\s*내)?\s*(?:가정용\s*)?(?:에어컨\s*)?(?:제조사\s*)?(?:생산|판매|재고)", question):
         return "국가별 생산·판매·월말 재고 중 이 조회에서 확인할 수 있는 것은 일본 내 제조사 통계입니다. 요청하신 국가의 제조사 실적은 제공되지 않습니다."
     years = list(dict.fromkeys(re.findall(YEAR, question)))
-    if not years or any(year >= forecast_year for year in years):
-        return None
     metrics = [name for word, name in METRICS.items() if word in question]
     if re.search(r"전망|예측|예상|시나리오|판정|판단|재생|공급|발주|주문|선구매|반동|기준선", question):
+        return None
+    if "jema_shipments" in metrics:
+        if re.search(r"출하액|금액|매출|몇\s*엔|가격", question):
+            return "이 JEMA 출하 조회에서는 대수와 전년 동기 대비 비율을 제공합니다. 요청한 금액은 확인할 수 없습니다."
+        if re.search(r"ABS|롯데|등급|납품|kW|㎾|벽걸이|특정|업체별|회사별|모델별|브랜드별", question, re.I):
+            return "저장된 JEMA 출하 통계는 일본 가정용 룸에어컨 전체 집계입니다. 요청한 품목·등급·업체별 출하는 확인할 수 없습니다."
+        if len(metrics) == 1 and re.search(rf"{foreign}|한국|미국|대만|브라질|러시아", question):
+            return "저장된 JEMA 출하 통계는 일본 국내 전체 집계입니다. 요청한 국가별 출하는 확인할 수 없습니다."
+    if not years:
+        if metrics == ["jema_shipments"]:
+            if re.search(r"\d\s*월|분기|연도|누계|누적|작년|올해|지난해|이번\s*달|지난\s*달", question):
+                return "JEMA 출하 실적을 조회할 연도와 월을 알려 주세요."
+            date = next((r["period"].split()[0] for r in series.shipments_latest() if "(month)" in r["period"]), None)
+            if date:
+                return _shipments(turn, date, date)
+        return None
+    if any(year >= forecast_year for year in years) and "jema_shipments" not in metrics:
         return None
     signals = re.search(r"평년|지수", question) or (not metrics and re.search(r"시장|현황|상태|상황|동향|관측", question))
     if signals:
@@ -159,6 +191,9 @@ def historical_answer(turn, question, forecast_year):
     outputs = []
     for start, end in _periods(question, years[0]):
         for name in metrics:
+            if name == "jema_shipments":
+                outputs.append(_shipments(turn, start, end))
+                continue
             for partner, label in _partners(name, question):
                 result = turn.call("lookup_series", series_name=name, start=start, end=end, partner=partner)
                 outputs.append(_describe(result, label, "월별" in question or "매월" in question, bool(YOY.search(question))))

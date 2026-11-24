@@ -127,15 +127,18 @@ class Conversation:
         if validation and not re.search(r"(?:기기|냉방|제품|에너지효율)\s*(?:모델)?의?\s*성능", q):
             from .model_validation import answer_validation
             return answer_validation(turn), False
-        tax_case = ("2019" in q and re.search(r"증세|소비세|세금|세율|선구매|반동", q)) or (
+        tax_case = ("2019" in q and re.search(r"증세|소비세|세금|세율|선구매|반동|반납\s*(?:률|비율)", q)) or (
             re.search(r"증세|소비세\s*인상", q) and not re.search(r"20\d{2}", q))
         if tax_case:
             past = turn.call("get_evidence", ids=["E-JP-220", "E-JP-101"])
             text = view.render("get_evidence", past)
             if not any("error" not in card for card in past.get("cards", [])):
                 return text, False
-            return (text + "\n\n제조사 판매·생산은 비계절조정 전월비이고, 소매 판매는 별도 조사입니다. "
-                    "저장된 비교 기간 밖의 수치와 증세만의 효과는 이 자료에서 확인할 수 없습니다."), False
+            limit = ("제조사 판매·생산은 비계절조정 전월비이고, 소매 판매는 별도 조사입니다. "
+                     "저장된 비교 기간 밖의 수치와 증세만의 효과는 이 자료에서 확인할 수 없습니다.")
+            if re.search(r"반납\s*(?:률|비율)|2027.{0,12}반동", q):
+                text = "이 사례만으로 2027년 반납률을 정할 수 없습니다. 본선 전망의 반납률은 시나리오 가정입니다.\n\n" + text
+            return text + "\n\n" + limit, False
         facility = re.search(r"톈진|천진|텐진|동관|둥관|중국\s*(?:현지\s*)?(?:공장|법인)|일본\s*(?:거래처|고객)", q)
         if facility and re.search(r"납품|납입|공급량|판매량|매출|몇\s*톤|공급했|판매했", q):
             text = ("롯데케미칼 중국 생산거점에서 일본 고객에게 실제로 납품했는지와 그 물량은 공개 자료에서 확인되지 않습니다. "

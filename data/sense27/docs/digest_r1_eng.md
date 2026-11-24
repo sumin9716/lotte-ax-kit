@@ -173,3 +173,131 @@ for start, adjust in [(2021, False), (2022, False), (2023, False), (2024, False)
 PY
 ```
 </details>
+
+## 발표 3장 · 시나리오를 발주 판단에 쓴 이유
+
+**본문 막대그래프.** 일본 내 4.0kW 이하 분리형 실내기 생산량을 대상으로 한다. 주석 문안은 “2025년 9월까지의 실적으로 그해 11월 시점의 전망을 재생해 2026년 1~9월 실적과 비교했습니다. 예측 시점은 한 번이며, 물량가중 절대오차율(WAPE)은 낮을수록 정확합니다.”
+
+| 모형 | 2026년 1~9월 WAPE | 실적보다 낮게 예측한 달 |
+|---|---:|---:|
+| 선구매 시나리오 모형 | 9.06% | 4/9 |
+| 최근 최대 4개년 동월 평균 | 10.64% | 9/9 |
+| 기본 Attention-LSTM | 19.16% | 9/9 |
+| 트리 부스팅 | 19.95% | 9/9 |
+
+**질의응답 참고.** 2024년과 2025년 9월 실적에서 각각 다음 해를 예측한 21개월 비교다. 선구매 시나리오의 관측 재생은 2025년 9월 실적부터 가능하다. 아래 표의 LSTM은 재조정 버전이며, 이 버전을 위와 같은 9개월로 평가하면 17.68%다. [평가 설계와 산출 명령](../README.md#attention-lstm과-트리-부스팅-비교)
+
+| 모형 | 2025년 1월~2026년 9월 WAPE | 실적보다 낮게 예측한 달 |
+|---|---:|---:|
+| 최근 최대 4개년 동월 평균 | 7.58% | 16/21 |
+| 세 모델 혼합 | 13.02% | 20/21 |
+| 재조정 Attention-LSTM | 14.98% | 20/21 |
+| 트리 부스팅 | 16.78% | 20/21 |
+
+최근 동월 평균은 2027년 1~3월 평균지수 99.75를 제시한다. 시나리오로는 조건을 바꾼 발주 결과까지 확인할 수 있다. 발주시차 2개월·판정 폭 10%에서 늘어나는 물량의 일본 내 생산 몫을 14.5%에서 10%로 두면 112.71·앞당김이 108.76·유지가 된다. B의 반동 시작을 4월에서 7월로 늦추면 1~3월 지수는 112.71이고 첫 축소 발주월은 2027년 3월에서 5월로 바뀐다. 선구매 비율을 0으로 두면 B에는 계산 기간 중 축소 발주월이 없다.
+
+## 2019년·2014년 세율 인상 전후
+
+**표 1. 기준선은 직전 한 해의 동월이다.** 2019년 METI에 쓸 수 있는 직전 연도는 2018년뿐이다. 출하도 2019년 사례는 2018년, 2014년 사례는 2013년에 고정했다. +10% 초과월은 인상 연도 1월부터 인상 전월까지 골랐다. 순초과율은 초과분 합계 ÷ 기준 물량 합계다.
+
+| 계열·인상월 | 선구매 후보월 | 순초과분(대) | 순초과율 | 월별 초과율의 단순평균 | 표 2의 부족분 ÷ 순초과분 |
+|---|---|---:|---:|---:|---:|
+| 제조사 판매 · 2019-10 | 직전 3개월 · 7~9월 | −225,862 | −11.24% | −0.57% | 양의 초과분 없음 |
+| 제조사 판매 · 2019-10 | +10% 초과 · 4·9월 | +120,759 | +16.41% | +16.45% | 363.71% |
+| 국내 출하 · 2019-10 | 직전 3개월 · 7~9월 | −220,364 | −7.02% | +6.08% | 양의 초과분 없음 |
+| 국내 출하 · 2019-10 | +10% 초과 · 1·4·5·8·9월 | +664,927 | +20.00% | +20.16% | 36.66% |
+| 국내 출하 · 2014-04 | 직전 3개월 · 1~3월 | +409,844 | +24.98% | +28.90% | 245.11% |
+| 국내 출하 · 2014-04 | +10% 초과 · 1·2월 | +355,825 | +39.82% | +39.74% | 282.32% |
+
+**표 2.** 인상월부터 찾아 기준선을 처음 연속으로 밑돈 기간을 집계했다. 해가 바뀌어도 기준 연도는 같다. 2020년 4월에는 판매와 출하가 기준선을 회복했고 이후에는 코로나 영향도 섞인다. 국내 출하에는 수입품도 포함된다.
+
+| 계열 | 첫 연속 미달 기간 | 개월 | 부족분 합계(대) | 누적 부족분이 표 1의 양의 초과분에 처음 도달한 때 |
+|---|---|---:|---:|---|
+| 제조사 판매 · 2019 | 2019-10~2020-03 | 6 | 439,207 | 2019-12 · 미달 3개월째 |
+| 국내 출하 · 2019 | 2019-10~2020-03 | 6 | 243,786 | 미도달 · 초과분의 36.66% |
+| 국내 출하 · 2014 | 2014-05~12 | 8 | 1,004,562 | 두 정의 모두 2014-07 · 미달 3개월째 |
+
+S2 독립 계산과 2019년 7~9월 판매 순초과분 −225,862대, 이후 6개월의 판매 부족분 439,207대·생산 부족분 274,319대, 부족분의 생산 몫 62.46%가 일치했다. E-JP-220의 10월 판매 −43.4%·생산 +17.6%는 9월 대비 전월비다. [METI 과거 월보](../data/series/jp_ac_production_historical_meti.csv) · [공업회 국내 출하](../data/series/jp_household_ac_shipments_monthly_industry.csv)
+
+**사용 등급은 질의응답이다.** 가격이 정해진 날 바뀐 두 사건에서도 기간 선택에 따라 반납률이 달라진다. 사업자별·구분별로 연간 출하 대수를 가중해 효율을 평가하는 2027년 규제의 반동 비율·기간은 시나리오 가정으로 둔다. [공식 규정 E-JP-100](../data/evidence/japan_rac.jsonl)
+
+저장소 루트의 재현 명령은 `sed -n '/^# S1 표 계산 시작$/,/^# S1 표 계산 끝$/p' data/sense27/docs/digest_r1_eng.md | PYTHONPATH=data/sense27/src .venv/bin/python -B -`이다. [계산 코드](#원자료로-두-자료-재현)
+
+## 2027년 혼합 전망과 네 시나리오의 월별 생산량
+
+2026년 9월 실적 기준 일본 내 4.0kW 이하 분리형 실내기, 단위 대. 혼합은 앱에 발행한 월별 정수값이다. 범위 안팎은 이 값을 네 기본 시나리오의 반올림 전 최저·최고와 비교했으며 표의 경계는 1대로 반올림했다. [혼합 전망 JSON](../data/models/production_ensemble_2027.json) · [네 경로 계산](../src/sense27/forecast.py)
+
+| 생산월 | 혼합 전망 | 시나리오 최저 | 시나리오 최고 | 혼합의 위치 |
+|---|---:|---:|---:|---|
+| 2027-01 | 193,993 | 222,866 | 222,866 | 하한 미만 |
+| 2027-02 | 208,194 | 235,988 | 235,988 | 하한 미만 |
+| 2027-03 | 259,269 | 309,351 | 309,351 | 하한 미만 |
+| 2027-04 | 320,394 | 303,996 | 323,685 | 범위 안 |
+| 2027-05 | 304,380 | 281,403 | 310,425 | 범위 안 |
+| 2027-06 | 332,779 | 326,540 | 370,568 | 범위 안 |
+| 2027-07 | 297,818 | 277,239 | 316,801 | 범위 안 |
+| 2027-08 | 157,335 | 141,618 | 162,996 | 범위 안 |
+| 2027-09 | 174,492 | 139,553 | 157,694 | 상한 초과 |
+| 2027-10 | 175,295 | 164,836 | 178,243 | 범위 안 |
+| 2027-11 | 178,259 | 164,575 | 179,820 | 범위 안 |
+| 2027-12 | 190,119 | 170,437 | 188,953 | 상한 초과 |
+
+연간 혼합은 2,792,327대로 시나리오 범위 2,738,402~2,957,390대 안에 있다. 1~3월 평균지수는 같은 2021~2024년 동월 생산을 100으로 두었을 때 최근 동월 평균 단독 99.75, 혼합 97.31, 선구매 시나리오 112.71이다. 시나리오가 3월까지 공통으로 두는 선구매 가정 때문에 이 세 달의 네 경로가 겹친다.
+
+## 원자료로 두 자료 재현
+
+위 재현 명령은 아래 코드를 실행한다. 세율 사례에는 고정한 한 해의 같은 달을, 2027년 비교에는 저장한 혼합 전망과 `compare_scenarios` 출력을 사용한다.
+
+```python
+# S1 표 계산 시작
+from itertools import takewhile
+from statistics import mean
+import json
+import pandas as pd
+from sense27 import series, tools
+
+root = series.SERIES_DIR
+meti = pd.read_csv(root / "jp_ac_production_historical_meti.csv", dtype={"item_code": str})
+meti = meti.query("item_code == '0113' and unit == '台'").pivot(index="period", columns="measure", values="value")
+ship = pd.read_csv(root / "jp_household_ac_shipments_monthly_industry.csv", index_col="month")["shipments_units"]
+for data, year, event in [(meti["販売数量"], 2019, "2019-10"), (ship, 2019, "2019-10"), (ship, 2014, "2014-04")]:
+    data = data.sort_index()
+    base = pd.Series({m: data[f"{year - 1}-{m[5:]}"] for m in data.index})
+    delta = data - base
+    pre = delta[(delta.index >= f"{year}-01") & (delta.index < event)]
+    after = delta[delta.index >= event]
+    first = after[after < 0].index[0]
+    run = list(takewhile(lambda m: delta[m] < 0, after.loc[first:].index))
+    cumulative = -delta.loc[run].cumsum()
+    deficit = cumulative.iloc[-1]
+    print(data.name, event, run[0], run[-1], len(run), int(deficit))
+    windows = [pre.tail(3), pre[10 * pre > base.loc[pre.index]]]
+    for window in windows:
+        normal = base.loc[window.index]
+        excess = window.sum()
+        reached = cumulative[cumulative >= excess] if excess > 0 else cumulative.iloc[:0]
+        print(list(window.index), int(excess), f"{100 * excess / normal.sum():.2f}%",
+              f"{100 * (window / normal).mean():.2f}%",
+              f"{100 * deficit / excess:.2f}%" if excess > 0 else "양의 초과분 없음",
+              reached.index[0] if len(reached) else "미도달")
+    if data.name == "販売数量":
+        production = meti["生産数量"]
+        missing = sum(production[f"{year - 1}-{m[5:]}"] - production[m] for m in run)
+        print("생산 부족분과 몫", int(missing), f"{100 * missing / deficit:.2f}%")
+        print("10월 판매·생산 전월비", (meti[["販売数量", "生産数量"]].pct_change().loc[event] * 100).round(1).tolist())
+
+snapshot = json.loads((root.parent / "models/production_ensemble_2027.json").read_text())
+paths = tools.compare_scenarios()
+assert paths["months"] == [r["month"] for r in snapshot["months"]]
+for i, row in enumerate(snapshot["months"]):
+    values = [s["production"][i] for s in paths["scenarios"]]
+    low, high, blended = min(values), max(values), row["production_units"]
+    position = "하한 미만" if blended < low else "상한 초과" if blended > high else "범위 안"
+    print(row["month"], f"{blended:,}", f"{low:,.0f}", f"{high:,.0f}", position)
+observed = series.meti("production", as_of=series.parse_ym(snapshot["observation_through"]))
+seasonal_q1 = [mean(observed[k] for k in sorted(k for k in observed if k[1] == m)[-4:]) for m in (1, 2, 3)]
+seasonal_index = mean(100 * value / base for value, base in zip(seasonal_q1, paths["baseline"][:3]))
+print("1~3월 평균지수 · 계절 평균, 혼합, 시나리오", f"{seasonal_index:.2f}", snapshot["q1_mean_index"],
+      f"{mean(paths['scenarios'][0]['index'][:3]):.2f}")
+# S1 표 계산 끝
+```

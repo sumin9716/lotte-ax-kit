@@ -1,6 +1,6 @@
 # R1 공개 근거 검증 · 2026년 11월 24일
 
-**현재 정본 49건** 중 독립 재검증은 23건, 원문 열람은 23건, 대회 브리핑은 3건이다. 사실 46건과 외부 전망·추정 3건을 담았다. 선구매 가설에 대한 지지 9건, 반대 10건, 배경 30건이다.
+**현재 정본 49건** 중 독립 재검증은 22건, 원문 열람은 24건, 대회 브리핑은 3건이다. 사실 46건과 외부 전망·추정 3건을 담았다. 선구매 가설에 대한 지지 9건, 반대 10건, 배경 30건이다.
 
 다이킨의 11월 5일 실적설명회에서 다카하시 부사장은 일본 룸에어컨 수요가 선구매 뒤 2027년에 반동을 보일 것으로 예상하고 영업을 준비한다고 답했다(E-JP-304). 가격 인상 보도와 지자체 포인트 확대를 당해 수요 증가의 배경으로 언급했다. 다케나카 사장은 2026회계연도 상반기 일본 룸에어컨 수요가 예년보다 약 300만 대 많았다고 추정하며 그 정도 반동에도 대비한다고 덧붙였다. 2027년의 실제 감소량과 월별 반동률, 일본 내 생산량·ABS 발주량은 별도 실적으로 확인해야 한다. `latest`와 `sourcecheck`가 일본 시장에 관한 첫 문답을 각각 대조했다. [다이킨 반기 실적설명회 질의응답](https://www.daikin.co.jp/-/media/Project/Daikin/daikin_co_jp/investor/data/kessan/2027/2Q_transcript_financial_results_jp-pdf.pdf?hash=580EC1AC98BF0193EAF2563AC19B9D0C&rev=36c713d065264775ac8dc1e2de3397e6)
 
@@ -10,7 +10,7 @@
 |---|---|
 | 정본 | 첫 대조에서 기존 6건을 검증하고 2건을 추가했다. 다음 대조에서 남은 발췌 카드 5건의 출처를 교체했다. 총 37건 중 독립 재검증 13건, 원문 열람 21건, 대회 브리핑 3건이다. |
 | 시장 | E-JP-022의 2026년 상반기 출하 652.7만 대·전년 동기 대비 19.4%·10개월 연속 증가를 재확인했다. E-JP-023·024의 가격 기대와 보조금 설명은 출처가 보도한 해석으로 표시했다. [기사](https://www.nippon.com/ja/articles/-/54250) |
-| 규제 | E-JP-025·028은 목표 회계연도와 기존 제품 사용, E-JP-100은 구분별 고시 판단식, E-JP-027은 판매점 안내에 해당한다. E-JP-026의 개선율은 작업반 1차 자료의 일반지·기존 치수 규정형에 한정했다. [출처별 대조](conflicts.md) · [작업반 보고서](https://www.meti.go.jp/press/2021/02/20220208002/20220208002-2.pdf) |
+| 규제 | E-JP-025·028은 목표 회계연도와 기존 제품 사용, E-JP-100은 구분별 고시 판단식, E-JP-027은 판매점 안내에 해당한다. E-JP-026의 개선율은 작업반 1차 자료의 일반지·기존 치수 규정형에 한정했다. [출처별 대조](conflicts.md) · [작업반 보고서](https://www.meti.go.jp/shingikai/enecho/shoene_shinene/sho_energy/air_denki/pdf/20220208_1.pdf) |
 | 회사 | E-CTX-008의 ABS VE-0870 가전 용도를 확인했다. E-CTX-004~006은 회사의 율촌 가동·부문 실적 발표로 교체했고, E-CTX-007은 유진투자증권 원본의 2025년 컨퍼런스콜 문답으로 한정했다. 일본향 고객별 공급량은 이 자료로 산정할 수 없다. [소재 용도](https://www.lottechem.com/ko/media/news/686/view.do) · [회사 발표](https://lottechem.com/ko/media/news/1239/view.do) · [보고서 3쪽](https://www.eugenefn.com/common/files/amail/20251113_011170_tjdgus2009_876.pdf) |
 | 검증자 | 첫 대조는 `forecast`와 `forecast_three`, 두 번째 대조는 `sense`와 `forecast_three`가 수행했다. `ui`가 원문을 대조해 통합했고, 각 카드에 실제 확인자를 기록했다. |
 | 후속 조사 | 미검증 가정 7개를 유지했다. 선구매 선례, 유통·소매 재고, 대당 ABS 사용량, 최신 무역통계는 추가 자료가 필요하다. |
@@ -78,3 +78,10 @@
 - **대체 자료 먼저** — E-JP-015·016은 [저장한 연도별 통계](../data/series/japan_rac_shipments_fy_jraia.csv)를 열고, 과거 실적은 [JRAIA 통계 재수록표](https://www.hptcj.or.jp/download/assets/pdf/DataBook_2024.pdf#page=14), 990만 대 전망은 [JEMA 수량표](https://www.jema-net.or.jp/stat/evefa200000038jm-att/2026mitoshi_data.pdf#page=6)로 보여 준다.
 - E-JP-026은 [경제산업성 작업반 별도 PDF](https://www.meti.go.jp/shingikai/enecho/shoene_shinene/sho_energy/air_denki/pdf/20220208_1.pdf), E-JP-027은 [판매점 문구와 공식 규정 대조표](conflicts.md)를 연다.
 - E-JP-010~012·017~019는 저장 통계를 먼저 연다. [UN 공식 조회 화면](https://comtrade.un.org/en/trade-statistics)에서 일본 신고 수입(HS 841510) 또는 한국 신고 수출(HS 390330)과 카드의 기간·상대국을 보여 준다.
+
+### 2026-11-24 · 링크 점검 후 정본에 반영한 두 건
+
+- **E-JP-026**의 주소를 같은 경제산업성 작업반의 2022년 2월 8일 보고서로 교체했다. 참고 2에서 일반지역용 벽걸이형의 종전 치수 규정형 기준과 2027회계연도 목표를 비교하면, 4.0kW는 APF 4.9→6.6으로 표의 최대 개선율 34.7%다. 2.2·2.5·2.8·3.2kW는 각각 5.8→6.6으로 13.8%다. 새 주소는 S3가 원문을 열람한 단계(`page_fetched`)이며 독립 재확인을 기다린다. [작업반 보고서 참고 2](https://www.meti.go.jp/shingikai/enecho/shoene_shinene/sho_energy/air_denki/pdf/20220208_1.pdf)
+- **E-JP-016**은 JRAIA의 2월 원주소를 유지하고 `notes`에 JEMA 수량표를 추가했다. JRAIA의 2026회계연도 연간 전망 9,900,000대와 JEMA가 3월 13일 발표한 9,900천 대가 일치한다. JRAIA는 점검 중이어서 검색 도구가 앞서 수집한 원문 표를 대조했다. JEMA PDF에서는 6쪽의 연간 전망 열을 확인했다. [두 발표 시점의 차이](conflicts.md) · [JEMA 수량표, PDF 6쪽](https://www.jema-net.or.jp/stat/evefa200000038jm-att/2026mitoshi_data.pdf#page=6)
+
+시연 ③의 반대 근거는 E-JP-023·024·002·006·017·018·019·100·220·303 순서를 유지했다. 커밋된 S2 판정·S4 대화·S5 평가를 조합한 골든 16문항과 회귀 26문항에서도 실제로 조회한 카드 순서가 모두 같았다. 키워드 검색은 메모도 사용한다. 예를 들어 `search_evidence("JEMA")`의 첫 카드는 E-JP-021에서 E-JP-016으로 바뀌었다.

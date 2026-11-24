@@ -7,15 +7,15 @@ LOTTE AX Challenge 2026 본선 — 롯데케미칼 첨단소재 「2027 수요�
 
 ## 실행
 
-저장소 루트에서 `make setup`으로 의존성을 설치하고, `make sense-app`으로 대화 화면을 열어요. 기본 모드는 저장된 공개 통계와 근거 카드를 사용해 오프라인으로 계산해요. 화면에서 OpenAI를 선택하면 서버에 설정한 API 키와 모델을 사용해요. Claude Code Max는 이 프로젝트를 개발하고 검토하는 세션이에요.
+저장소 루트에서 `make setup`으로 의존성을 설치하고, `make sense-app`으로 대화 화면을 열어요. 기본 모드는 저장된 공개 통계와 근거 카드를 사용해 오프라인으로 계산해요. 화면에서 OpenAI를 선택하면 서버에 설정한 API 키와 모델을 사용해요. 같은 네트워크의 다른 기기에서 접속하지 못하게 하려면 `STREAMLIT_SERVER_ADDRESS=localhost make sense-app`으로 열어요. Claude Code Max는 이 프로젝트를 개발하고 검토하는 세션이에요.
 
 | 본선 폴더에서 실행 | 확인할 내용 |
 |---|---|
-| `make check` | 데이터 정합성, 기본 동작과 회귀 검사 |
+| `make check` | 데이터 정합성, 기본 동작과 회귀 검사, 채점기 자체 검사 |
 | `make accept` | 2027년 월별 전망 27개와 공급 판단 14개 계약 |
-| `make demo` | 같은 대화에서 전망 → 반동 시점 변경 → 발주시차를 반영한 판단 |
-| `make app` | 질문, 도구 호출, 월별 지수, 근거 자료를 함께 보는 화면 |
-| `make eval` | 다회차 질문에서 호출 인자, 답변 수치와 인용을 대조하는 오프라인 평가 |
+| `make demo` | 전망 예제: 같은 대화에서 전망 → 반동 시점 변경 → 발주시차를 반영한 판단 |
+| `make app` | 대화 화면. 새 질문의 답변 한 건을 본문에, 이전 답변은 사이드바 '대화 기록'에 보여 줘요. 판정 첫 문단에 발주월·판정·평균지수와 발주시차·판정 폭·앞당김 기준선이 나와요 |
+| `make eval`, `make regression` | 골든 16문항과 회귀 63문항에서 턴마다 호출 인자, 시나리오 행별 수치와 판정, 인용을 도구 출력과 대조하는 오프라인 평가 |
 | `make verify` | 정합성·회귀 테스트, 계약 테스트, 골든 질문, 시연 회귀 질문을 순차 실행 |
 | `make backtest` | 지난 일본 내 생산 실적과 조건부 전망·평년·전년 동월의 오차 비교 |
 | `make strict` | 원문 확인 정도와 미검증 가정 등 발표할 때 밝혀야 할 항목 |
@@ -46,6 +46,6 @@ python evals/run_evals.py --cases evals/regression_questions.yaml
 | `agent_app.py`, `tools.py`, `ui/app.py` | 대화 상태, 도구 호출과 결과 표시 |
 | `data/evidence/`, `data/series/`, `data/scenarios/` | 출처와 기간, 원시 시계열, 공개한 가정 |
 | `tests/`, `evals/` | 계산과 날짜·근거 회귀, 다회차 답변 평가 |
-| `docs/ai_usage_log.md`, `docs/05_시연_발표.md` | 독립 검증 기록과 시연 자료 |
+| `docs/ai_usage_log.md`, `docs/eval_report.md`, `docs/05_시연_발표.md` | 독립 검증 기록, 검사 결과와 알려진 한계, 발표 PPTX·PDF 대체본·발표자 노트·예상 질문 |
 
 본선은 상위 저장소에서 버전을 관리해요. 팀 시작은 루트에서 `bash scripts/team.sh`, 시작 설정만 확인할 때는 `bash scripts/team.sh --dry-run`을 사용해요.

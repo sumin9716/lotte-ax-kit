@@ -14,11 +14,14 @@ import re
 from . import agent_views as view
 from . import series, tools
 from .agent_conditions import Context, inputs, parse_conditions, scenario_in
+from .historical_queries import historical_answer
 
 PROMPT = Path(__file__).resolve().parents[2] / "prompts" / "system_prompt.md"
 HELP = ("일본 가정용 에어컨의 시장 현황, 시나리오별 생산 전망, 발주 판정, 조건 변경, 근거를 조회할 수 있습니다. "
         "어느 지표나 가정을 확인할까요?")
 LEAD_QUESTION = "소재 발주시차가 필요합니다. 수지 발주가 일본 내 에어컨 생산보다 몇 달 앞서는지 알려 주세요."
+HOLIDAYS = {"춘절": r"춘절|春節|春节|중국\s*설날", "국경절": r"국경절|國慶節|国庆节",
+            "골든위크": r"골든\s*위크|ゴールデンウィーク|golden\s*week", "오봉": r"오봉|お盆"}
 
 
 def _dated(text, year):
@@ -104,6 +107,40 @@ class Conversation:
     def _route(self, q, ctx, turn):
         if re.search(r"인도(?:\s|의|에서|향)|북미|유럽|미국|업소용|자동차|의료용|주가|투자\s*(?:판단|추천)", q):
             return "현재 분석 범위는 일본 가정용 에어컨과 일본 내 생산에 연동된 ABS 공급 준비입니다.", False
+        holidays = [name for name, expression in HOLIDAYS.items() if re.search(expression, q, re.I)]
+        if holidays or re.search(r"달력|일정|연휴|휴일|성수기\s*(?:언제|기간)", q):
+            month = re.search(r"(\d{1,2})\s*월", q)
+            result = turn.call("calendar_events", month=int(month[1]) if month else None)
+            if "error" in result:
+                return view.render("calendar_events", result), False
+            requested_year = re.search(r"(20\d{2})\s*년", q)
+            if requested_year and int(requested_year[1]) != result["year"]:
+                return f"저장된 일정은 {result['year']}년 달력입니다. 요청한 연도의 일정은 확인할 수 없습니다.", False
+            events = [e for e in result["events"] if not holidays or any(name in e["name"] for name in holidays)]
+            text = view.render("calendar_events", {**result, "events": events})
+            if holidays:
+                for event in events:
+                    if event.get("note"):
+                        text += "\n\n" + event["note"]
+            return text + turn.citations(e["evidence"] for e in events if e.get("evidence")), False
+        validation = re.search(r"백\s*테스트|(?:예측|전망)\s*(?:오차|정확|성능)|(?:과거|모델|모형|예측기)의?\s*(?:정확도|성능)|(?:예측|전망|과거|추정).{0,24}(?:정확|잘\s*맞|맞았|맞혔|맞췄|검증)", q)
+        if validation and not re.search(r"(?:기기|냉방|제품|에너지효율)\s*(?:모델)?의?\s*성능", q):
+            from .model_validation import answer_validation
+            return answer_validation(turn), False
+        tax_case = ("2019" in q and re.search(r"증세|소비세|세금|세율|선구매|반동", q)) or (
+            re.search(r"증세|소비세\s*인상", q) and not re.search(r"20\d{2}", q))
+        if tax_case:
+            past = turn.call("get_evidence", ids=["E-JP-220", "E-JP-101"])
+            text = view.render("get_evidence", past)
+            if not any("error" not in card for card in past.get("cards", [])):
+                return text, False
+            return (text + "\n\n제조사 판매·생산은 비계절조정 전월비이고, 소매 판매는 별도 조사입니다. "
+                    "저장된 비교 기간 밖의 수치와 증세만의 효과는 이 자료에서 확인할 수 없습니다."), False
+        facility = re.search(r"톈진|천진|텐진|동관|둥관|중국\s*(?:현지\s*)?(?:공장|법인)|일본\s*(?:거래처|고객)", q)
+        if facility and re.search(r"납품|납입|공급량|판매량|매출|몇\s*톤|공급했|판매했", q):
+            text = ("롯데케미칼 중국 생산거점에서 일본 고객에게 실제로 납품했는지와 그 물량은 공개 자료에서 확인되지 않습니다. "
+                    "법인별 출하 기록과 고객별 주문 내역 등 내부 자료가 필요합니다.")
+            return text + turn.citations(["E-CTX-002", "E-CTX-008"]), False
         internal = re.search(r"롯데|당사|우리\s*회사|고객사", q) and re.search(r"판매량|점유율|납품|고객|매출|수익|마진|원가|얼마나\s*큰|큰\s*물량", q)
         if internal:
             text = "롯데케미칼의 일본향 판매량·점유율·고객별 납품은 공개 자료에 없습니다. 회사 내부 자료가 필요합니다."
@@ -128,6 +165,9 @@ class Conversation:
 
         catalog = self.catalog
         year = next(p["default"][:4] for p in catalog["parameters"] if p["param"] == "rebound_start")
+        historical = historical_answer(turn, q, year)
+        if historical is not None:
+            return historical, False
         future_years = [y for y in re.findall(r"(20\d{2})\s*년", q) if y > year]
         if (future_years or re.search(r"전망|예측|예상|될까", q) and any(y != year for y in re.findall(r"(20\d{2})년", q))) and not re.search(r"재생|과거|당시", q):
             turn.call("list_scenarios")
@@ -143,11 +183,6 @@ class Conversation:
         if explicit_scenario and ctx.scenario != explicit_scenario:
             ctx.scenario = explicit_scenario
             ctx.changes = []
-        if re.search(r"달력|일정|연휴|휴일|성수기\s*(?:언제|기간)", q):
-            m = re.search(r"(\d{1,2})\s*월", q)
-            r = turn.call("calendar_events", month=int(m[1]) if m else None)
-            text = view.render("calendar_events", r)
-            return text + turn.citations(e["evidence"] for e in r.get("events", []) if e.get("evidence")), True
         if re.search(r"가정\s*(?:목록|범위|표|전부|전체|알려)|시나리오\s*(?:종류|정의)|무슨\s*가정", q):
             return turn.answer("list_scenarios"), True
 
@@ -171,6 +206,9 @@ class Conversation:
                 raise ValueError(f"시작월부터 보유 실적월 {last}까지 재생할 수 있습니다.")
             ctx.pending = None
             text = turn.answer("judge_replay", start=start, end=end, lead_months=ctx.lead)
+            text += "\n\n재생에는 매 원점의 관측 신호와 시나리오의 기본 판정 폭을 사용했습니다."
+            if ctx.changes or re.search(r"판정\s*폭|가정\s*변경|같은\s*조건", q):
+                text += " 대화에서 바꾼 가정은 이 과거 재생에 적용되지 않습니다."
             source = turn.call("lookup_series", series_name="jp_production", start=start, end=end)
             return text + "\n\n" + "\n".join(source.get("citations", [])), False
 
@@ -185,12 +223,12 @@ class Conversation:
                 text += "\n\n판별 가능한 첫 실적 공표월 · " + ", ".join(dates)
             return text + turn.citations(["E-JP-023", "E-JP-025"]), False
 
-        is_judge = bool(re.search(r"판정|판단|앞당|준비.{0,10}(?:언제|지금|줄|유지)|지금.{0,12}(?:발주|공급)|언제.{0,5}발주", q)) and not re.search(r"판[정단]\s*폭", q)
+        is_judge = bool(re.search(r"판정|판단|앞당|준비.{0,10}(?:언제|지금|줄|유지)|지금.{0,12}(?:발주|공급|주문)|언제.{0,5}(?:발주|주문)|(?:주문|발주).{0,15}(?:해야|할까|늘릴|줄일|당길|추가|할지)|(?:주문|발주)\s*준비", q)) and not re.search(r"판[정단]\s*폭", q)
         is_tonnes = bool(re.search(r"몇\s*톤|톤수|톤으로|대당|kg", q, re.I))
         if prior_pending and (supplied or ctx.lead is not None and re.search(r"^(?:한|두|세|\d)\s*(?:달|개월)", q)):
             is_judge |= prior_pending == "judge"
             is_tonnes |= prior_pending == "tonnes"
-        if re.search(r"(?:ABS|소재|수지)\s*공급.{0,18}(?:줄|감소|늘|증가|변하)|공급\s*(?:차질|중단|제약|부족)", q):
+        if re.search(r"(?:ABS|소재|수지)\s*공급.{0,18}(?:줄면|줄어들면|감소하면|늘면|증가하면|변하면)|공급\s*(?:차질|중단|제약|부족)", q):
             raise ValueError("이 전망 도구는 완제품 생산과 그에 연동된 ABS 수요를 계산합니다. 소재 공급 자체의 증감률을 적용하려면 별도 공급량·재고 자료가 필요합니다.")
         is_change = bool(re.search(r"만약|라면|다면|하면|이면|으면|되면|줄면|늘면|지면|맡는|바꾸|바꿔|변경|달라|늘리|줄이|복원|원래|돌려|초기화|취소|=|절반|두\s*배|몇\s*배|\d\s*배로|(?:\d|월|%)\s*(?:으?로|부터)\s*(?:해|설정|$|,)", q))
         if is_change or any(p["param"] in q for p in catalog["parameters"]):
@@ -232,9 +270,16 @@ class Conversation:
             if not ctx.scenario:
                 return "사용자가 주신 조건을 적용할 시나리오를 골라 주세요.\n\n" + turn.answer("list_scenarios"), False
             ctx.pending = None
-        if explicit_scenario or is_tonnes or re.search(r"전망|예측|시나리오|내년.*생산|2027년.*생산", q):
+        annual_units = re.search(r"연간|한\s*해|2027년", q) and re.search(r"몇\s*대|총\s*(?:대수|생산량)|연간\s*(?:대수|생산량)", q)
+        if explicit_scenario or is_tonnes or annual_units or re.search(r"전망|예측|시나리오|내년.*생산|2027년.*생산", q):
             if ctx.scenario and not re.search(r"비교|시나리오별|모든\s*시나리오|전체\s*시나리오", q):
                 answer = turn.answer("run_forecast", scenario_id=ctx.scenario, changes=ctx.changes or None, lead_months=ctx.lead, kg_per_unit=ctx.kg)
+            elif annual_units or ctx.changes:
+                if not ctx.changes:
+                    turn.call("compare_scenarios", lead_months=ctx.lead)
+                projections = [turn.call("run_forecast", scenario_id=s["id"], changes=ctx.changes or None, lead_months=ctx.lead)
+                               for s in catalog["scenarios"]]
+                answer = view.annual_units(projections)
             else:
                 answer = turn.answer("compare_scenarios", lead_months=ctx.lead)
             return answer + turn.citations(["E-JP-004", "E-JP-005", "E-JP-008"]), True

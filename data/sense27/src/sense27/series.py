@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import csv
+from math import fsum, isclose
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -18,6 +19,8 @@ MEASURES = {"production": "生産数量", "sales": "販売数量", "inventory": 
 METI_FILE = "japan_ac_production_monthly_meti.csv"
 IMPORT_FILE = "jp_ac_imports_monthly_by_origin_comtrade.csv"
 EXPORT_FILE = "kr_abs_exports_monthly_by_partner_comtrade.csv"
+TAX_FILE = "jp_ac_tax_hike_2019_meti.csv"
+ANNUAL_EXPORT_FILE = "kr_exports_abs_pc_annual_by_partner.csv"
 # 생산·수입은 2026년 11월 수집 당시 9월분, 출하는 10월분까지 공표되었다.
 PUBLICATION_LAG = {"production": 2, "imports": 2, "shipments": 1}
 
@@ -145,6 +148,46 @@ def period_source(name: str, through: tuple[int, int], partner: str | None = Non
             "url": url, "through": ym(through), "expected_release_month": ym(shift(through, lag)) if lag is not None else None}
 
 
+def _period_summary(name, lo, hi, data, rows):
+    expected = (hi[0] - lo[0]) * 12 + hi[1] - lo[1] + 1
+    if expected < 1:
+        raise ValueError("시작월이 종료월보다 늦습니다.")
+    complete = len(rows) == expected
+    total = fsum(row["value"] for row in rows) if complete and name != "jp_inventory" else None
+    summary = {"start": ym(lo), "end": ym(hi), "complete": complete, "expected_months": expected,
+               "reported_months": len(rows), "total": total}
+    if total is not None:
+        previous = [data.get(shift(parse_ym(row["month"]), -12)) for row in rows]
+        if all(value is not None for value in previous) and (prior_total := fsum(previous)):
+            summary["yoy_pct"] = round((total / prior_total - 1) * 100, 1)
+    if name == "kr_abs_exports":
+        for row in rows:
+            row["tonnes"] = row["value"] / 1000
+        summary["total_tonnes"] = total / 1000 if total is not None else None
+    return summary
+
+
+def _annual_trade(name, lo, hi, partner):
+    if lo[0] != hi[0] or (lo[1], hi[1]) != (1, 12) or name not in ("jp_imports", "kr_abs_exports"):
+        return None
+    if name == "kr_abs_exports":
+        file, measure, unit = ANNUAL_EXPORT_FILE, "net_weight_kg", "kg"
+        reporter, hs, flow, label = 410, "390330", "X", "한국 신고 ABS 연간 수출"
+    else:
+        file, measure, unit = "jp_ac_imports_annual_by_origin_comtrade.csv", "qty", "대"
+        reporter, hs, flow, label = 392, "841510", "M", "일본 신고 에어컨 연간 수입"
+    row = next((r for r in _rows(file) if r["year"] == str(lo[0]) and r["partner"] == partner
+                and r.get("product", "ABS") == "ABS" and r[measure]), None)
+    if not row:
+        return None
+    params = {"reporterCode": reporter, "cmdCode": hs, "flowCode": flow,
+              "period": lo[0], "partnerCode": row["partner_code"]}
+    url = "https://comtradeapi.un.org/public/v1/preview/C/A/HS?" + urlencode(params)
+    source = {"publisher": "UN Comtrade", "dataset": f"{label} HS {hs}", "unit": unit,
+              "file": "data/series/" + file, "url": url, "through": ym(hi), "expected_release_month": None}
+    return float(row[measure]), source
+
+
 def lookup(series: str, start: str | None = None, end: str | None = None, partner: str | None = None) -> dict:
     """도구용 조회. 값과 전년 동월 대비를 함께 준다."""
     if series not in CATALOG:
@@ -158,6 +201,12 @@ def lookup(series: str, start: str | None = None, end: str | None = None, partne
         data = meti(series[3:])
     lo = parse_ym(start) if start is not None else min(data)
     hi = parse_ym(end) if end is not None else max(data)
+    historical = {}
+    if start and end and lo < min(data) and series in ("jp_production", "jp_sales"):
+        column = "production" if series == "jp_production" else "manufacturer_sales"
+        historical = {parse_ym(row["month"]): row for row in _rows(TAX_FILE)
+                      if lo <= parse_ym(row["month"]) <= hi}
+        data = {**{k: float(row[column]) for k, row in historical.items()}, **data}
     available = sorted(k for k in data if k <= hi)
     rows = []
     for k in available:
@@ -170,9 +219,25 @@ def lookup(series: str, start: str | None = None, end: str | None = None, partne
               "source": source, "caution": caution}
     if end is not None:
         result.update(source=None, series_sources=[])
+        selected_partner = partner
+        if series in ("jp_imports", "kr_abs_exports") and not selected_partner:
+            selected_partner = "World" if series == "jp_imports" else "Japan"
+        if start is not None:
+            summary = result["period_summary"] = _period_summary(series, lo, hi, data, rows)
+            if annual := _annual_trade(series, lo, hi, selected_partner):
+                value, annual_source = annual
+                summary.update(annual_value=value, annual_source_url=annual_source["url"])
+                if summary["total"] is not None:
+                    summary["annual_matches_months"] = isclose(value, summary["total"], rel_tol=0, abs_tol=0.01)
+                if unit == "kg":
+                    summary["annual_tonnes"] = value / 1000
+                result["series_sources"].append(annual_source)
         if rows:
-            selected_partner = partner
-            if series in ("jp_imports", "kr_abs_exports") and not selected_partner:
-                selected_partner = "World" if series == "jp_imports" else "Japan"
-            result["series_sources"].append(period_source(series, available[-1], selected_partner))
+            if historical:
+                last_historical = max(historical)
+                result["series_sources"].append({"publisher": "일본 경제산업성", "dataset": "생산동태통계 2019년 연보 표 (13)",
+                    "unit": unit, "file": "data/series/" + TAX_FILE, "url": historical[last_historical]["source_url"],
+                    "through": ym(last_historical), "expected_release_month": None})
+            if available[-1] not in historical:
+                result["series_sources"].append(period_source(series, available[-1], selected_partner))
     return result

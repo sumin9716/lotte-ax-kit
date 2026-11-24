@@ -74,6 +74,20 @@ def comparison(r):
     return lines[0] + "\n\n" + "\n".join(lines[1:])
 
 
+def annual_units(projections):
+    """연간 생산 대수와 지수를 run_forecast에서 함께 가져온다."""
+    for result in projections:
+        if "error" in result:
+            return render("run_forecast", result)
+    year = projections[0]["months"][0][:4]
+    lines = [f"{year}년 일본 내 생산 전망입니다. 경로별 선구매·반동은 미검증 가정입니다.",
+             "| 시나리오 | 연간 생산(대) | 평년 대비 생산지수 |", "|---|---:|---:|"]
+    for result in projections:
+        total = result["year_total"]
+        lines.append(f"| {result['scenario']['label']} | {num(total['production'], 0)} | {num(total['index'], 3)} |")
+    return lines[0] + "\n\n" + "\n".join(lines[1:])
+
+
 def judge(r):
     if r["needs"]:
         return "소재 발주시차가 필요합니다. 수지 발주가 일본 에어컨 생산보다 몇 달 앞서는지 알려 주세요."
@@ -128,8 +142,10 @@ def render(name, r):
                 lines.append("해당 귀속월까지 집계된 자료가 없습니다.")
         return "\n".join(lines + r.get("citations", []))
     if name == "calendar_events":
-        return "\n".join(f"- {e['name']} · {e['start']}~{e['end']} · " +
-                         ("미검증 일정" if not e["verified"] else "확인된 일정") for e in r["events"]) or "해당 일정이 없습니다."
+        regions = {"Japan": "일본", "China": "중국"}
+        marks = {"source": "출처 확인", "computed": "달력에서 계산", False: "미검증 일정"}
+        return "\n".join(f"- {e['name']} · {regions.get(e['region'], e['region'])} · {e['start']}~{e['end']} · " +
+                         marks.get(e["verified"], "검증 상태 미확인") for e in r["events"]) or "해당 일정이 없습니다."
     if name == "list_scenarios":
         lines = [f"- {s['id']} · {s['label']}" for s in r["scenarios"]]
         lines += [f"- {p['label']} ({p['param']}) · 기본 {p['default']} · 범위 {p['range']} · 미검증 가정" for p in r["parameters"]]

@@ -4,6 +4,10 @@
 """
 import csv
 
+from functools import lru_cache
+from pathlib import Path
+from runpy import run_path
+
 import pytest
 
 from sense27 import baseline, evidence, scenarios, series, signals, tools
@@ -89,6 +93,12 @@ def _tax_hike_october_change(measure):
     return (int(rows["2019-10"][measure]) / int(rows["2019-09"][measure]) - 1) * 100
 
 
+@lru_cache(maxsize=1)
+def _prebuy_validation():
+    script = Path(__file__).resolve().parents[1] / "evals" / "backtest_prebuy.py"
+    return run_path(str(script))["evaluate"]()["groups"]
+
+
 OBS = signals.observed()
 
 RECOMPUTE = {  # 근거 id: (다시 계산한 값, 허용 오차)
@@ -109,6 +119,8 @@ RECOMPUTE = {  # 근거 id: (다시 계산한 값, 허용 오차)
     "E-JP-017": (_kr_japan_late_2025, 0.05),
     "E-JP-018": (_kr_japan_share_2025, 0.005),
     "E-JP-019": (_lead_corr_max, 0.005),
+    "E-JP-221": (lambda: _prebuy_validation()["origin+3"]["metrics"]["conditioned"]["WAPE_pct"], 0.005),
+    "E-JP-222": (lambda: _prebuy_validation()["balanced_origin+1..3"]["metrics"]["conditioned"]["WAPE_pct"], 0.005),
     "E-JP-220": (lambda: _tax_hike_october_change("manufacturer_sales"), 0.05),
 }
 
@@ -129,6 +141,24 @@ def test_tax_hike_card_reproduces_both_measures_and_the_next_month():
         statement = card["claim_ko"].split(label, 1)[1].split("%", 1)[0] + "%"
         assert change in statement
         assert int(rows["2019-11"][measure]) > int(rows["2019-10"][measure])
+
+
+@pytest.mark.parametrize("card_id, group_key", [
+    ("E-JP-221", "origin+3"),
+    ("E-JP-222", "balanced_origin+1..3"),
+])
+def test_prebuy_validation_cards_reproduce_comparisons(card_id, group_key):
+    group = _prebuy_validation()[group_key]
+    card = CARDS[card_id]
+    for key, label in (("conditioned", "관측 조건부 전망"), ("same_month_mean", "평년 동월 평균"),
+                       ("previous_year", "전년 동월 실적")):
+        assert f"{label} {group['metrics'][key]['WAPE_pct']:.2f}%" in card["claim_ko"]
+    assert "~".join(group["origin_range"]) in card["period"]
+    assert "~".join(group["target_range"]) in card["claim_ko"]
+    assert f"{group['unique_targets']}개월" in card["claim_ko"]
+    if group_key == "balanced_origin+1..3":
+        assert f"{group['unique_origins']}개 실적 기준월" in card["claim_ko"]
+        assert f"{group['n']}건" in card["claim_ko"]
 
 
 def test_series_cover_expected_months():

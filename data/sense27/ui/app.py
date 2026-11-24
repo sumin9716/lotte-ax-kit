@@ -19,6 +19,8 @@ sys.path.insert(0, str(PROJECT / "src"))
 from sense27 import agent_views
 from sense27.agent_app import Conversation
 from sense27.claude_config import claude_settings
+from sense27.evidence_panel import counter_panel_cards, show_counter_panel
+from sense27.judgment_comparison import judgment_comparison
 from sense27.markets import MARKET_CODES, PRODUCT_CODES
 from sense27.tools import dispatch
 
@@ -286,7 +288,16 @@ def result_chart(tool, result, key, forecasts, *, inside_expander=False):
                      hide_index=True, **TABLE_WIDTH)
 
 
-def render_turn(turn, number, mode):
+def show_judgment_comparison(comparison, number):
+    with st.container(border=True, key="judgment-comparison"):
+        st.subheader("직전 판정과 비교")
+        st.caption(f"분석 기록 {comparison['previous_number'] + 1} → {number + 1} · "
+                   f"{comparison['order_month']} 발주 · {comparison['as_of']} 생산 실적 기준 · {comparison['scope']}")
+        st.dataframe(comparison["rows"], hide_index=True, **TABLE_WIDTH)
+
+
+def render_turn(turns, number, mode, session_key):
+    turn = turns[number]
     with st.chat_message("user"):
         st.write(turn["question"])
     with st.chat_message("assistant"):
@@ -299,6 +310,7 @@ def render_turn(turn, number, mode):
         rule_count = claude.get("rule_tool_count", len(all_calls))
         trace = all_calls[:rule_count]
         cards, citations = evidence_for_turn(trace)
+        counter_cards = counter_panel_cards(trace, cards)
         answer, detail_text = reply["answer"], ""
         additional = ""
         if "rule_tool_count" in claude:
@@ -319,11 +331,27 @@ def render_turn(turn, number, mode):
             basis = judgment["decision"]["basis"]
             answer = display_judgment_basis(answer, basis)
             detail_text = display_judgment_basis(detail_text, basis)
-        if len(trace) == 1 and trace[0]["tool"] == "search_evidence" and trace[0]["args"].get("stance") == "counter":
+        if counter_cards:
             evidence = trace[0]["result"]
-            if len(cards) > 2 and answer == agent_views.cards(evidence):
-                answer = agent_views.cards({"cards": cards[:2], "citations": evidence["citations"][:2]})
+            full_list = agent_views.cards(evidence)
+            if answer == full_list or answer.startswith(full_list + "\n\n"):
+                # Opus가 함께 조회한 시나리오 등은 상세 결과에 두고, 요청한 근거를 먼저 보여 준다.
+                detail_text = "\n\n".join(filter(None, (answer[len(full_list):].strip(), detail_text)))
+                answer = full_list
+                primary = {card["id"] for card in counter_cards[:2]}
+                pairs = [(card, cite) for card, cite in zip(
+                    (c for c in evidence["cards"] if "error" not in c), evidence["citations"]
+                ) if card["id"] in primary]
+                if pairs:
+                    answer = agent_views.cards({"cards": [c for c, _ in pairs],
+                                                "citations": [cite for _, cite in pairs]})
+        comparison = judgment_comparison(turns, number)
+        if comparison:
+            show_judgment_comparison(comparison, number)
         st.markdown(answer_markdown(answer, cards))
+        if counter_cards:
+            show_counter_panel(counter_cards, f"sense27_counter_{session_key!r}_{number}",
+                               literal=literal, show_source=show_source)
         if reply.get("note"):
             st.caption(answer_markdown(reply["note"]))
         if reply.get("provider") == "anthropic":
@@ -366,8 +394,13 @@ def render_turn(turn, number, mode):
                 column = run_names[i] if len(forecasts) > 1 and i in run_names else "값"
                 assumption[column] = str(row["value"])
             notes.extend(detail.get("notes", []))
-        if judgment or assumptions or notes or cards or citations:
-            with st.expander("판정 근거와 출처" if judgment else "조회한 근거와 출처"):
+        panel_ids = {card["id"] for card in counter_cards}
+        detail_cards = [card for card in cards if card["id"] not in panel_ids]
+        if judgment or assumptions or notes or detail_cards or citations or detail_text:
+            detail_label = "판정 근거와 출처" if judgment else "조회한 근거와 출처"
+            if counter_cards and detail_text:
+                detail_label = "추가 조회 결과와 출처"
+            with st.expander(detail_label):
                 if detail_text:
                     st.markdown(answer_markdown(detail_text, cards))
                 if judgment:
@@ -382,7 +415,7 @@ def render_turn(turn, number, mode):
                     st.dataframe(list(assumptions.values()), hide_index=True, **TABLE_WIDTH)
                 for note in dict.fromkeys(notes):
                     st.markdown(literal(note))
-                for card in cards:
+                for card in detail_cards:
                     if "error" not in card:
                         st.markdown(f"**{KIND.get(card['kind'], card['kind'])}** · {literal(card['claim_ko'])}")
                         if card.get("period"):
@@ -639,7 +672,7 @@ def japan_ac_workspace(scope):
         japan_home(session)
         return
     with st.container(key=f"answer-turn-{number}"):
-        render_turn(turns[number], number, mode)
+        render_turn(turns, number, mode, session_key)
     result_actions(turns[number], number, session)
     start_at_question(session_key, number)
 

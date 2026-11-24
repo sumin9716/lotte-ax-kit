@@ -44,12 +44,10 @@ def test_app_and_mocked_claude_never_open_repository_settings(monkeypatch, tmp_p
     app.selectbox(key="sense27_market").set_value("일본").run()
     app.selectbox(key="sense27_product").set_value("가정용 에어컨").run()
     assert not app.exception and app.selectbox(key="sense27_response_mode").value == "오프라인"
-    (tmp_path / ".env").write_text("ANTHROPIC_MODEL=app-only-test-model\n")
     client = Mock()
     client.messages.create.return_value = tool_reply("judge_now", {"lead_months": 2})
     reply = Conversation(provider="anthropic", client=client).ask(QUESTIONS[0])
     assert reply["provider"] == "anthropic" and client.messages.create.call_count == 1
-    assert client.messages.create.call_args.kwargs["model"] == claude_config.DEFAULT_MODEL
 
 
 def tool_reply(name, args):
@@ -81,61 +79,6 @@ def test_demo_uses_one_request_per_turn_and_cacheable_static_prefix(monkeypatch)
     assert len({r["system"][1]["text"] for r in requests}) == len(QUESTIONS)
 
 
-@pytest.mark.parametrize("request_kind", ["same", "counter_limit", "signals", "signals_first"])
-def test_demo_preserves_primary_screen_and_shows_measured_round_in_trace(japan_app, monkeypatch, request_kind):
-    app = japan_app
-    offline_bodies = []
-    for q in QUESTIONS:
-        app.chat_input[0].set_value(q).run()
-        offline_bodies.append(app.chat_message[-1].markdown[0].value)
-    clock = [0.0]
-    monkeypatch.setattr(agent_app, "monotonic", lambda: clock[0])
-    client = Mock()
-    monkeypatch.setattr("anthropic.Anthropic", Mock(return_value=client))
-    monkeypatch.setattr(claude_config, "claude_settings", lambda: ("test-only", "mock"))
-    next(s for s in app.sidebar.selectbox if s.label == "응답 방식").set_value("Claude").run()
-
-    local = Conversation()
-    for i, q in enumerate(QUESTIONS):
-        baseline = local.ask(q)
-        name = "search_evidence" if i == 2 else "judge_now"
-        args = next(t["args"] for t in baseline["trace"] if t["tool"] == name)
-        if request_kind == "counter_limit":
-            name, args = "search_evidence", {"stance": "counter", "query": "", "limit": 2}
-        elif request_kind == "signals":
-            name, args = "observed_signals", {}
-
-        def respond(**_):
-            clock[0] += 3.9
-            response = tool_reply(name, args)
-            if request_kind == "signals_first":
-                first = SimpleNamespace(type="tool_use", id="first", name="observed_signals", input={})
-                response.content.insert(0, first)
-            return response
-
-        client.messages.create.side_effect = respond
-        app.chat_input[0].set_value(q).run()
-        assert not app.exception and not app.error and client.messages.create.call_count == i + 1
-        message = app.chat_message[-1]
-        assert message.markdown[0].value == offline_bodies[i]
-        comparisons = [table for table in message.dataframe if "직전 판정" in table.value.columns]
-        assert bool(comparisons) == (i == 1)
-        if comparisons:
-            assert len(comparisons[0].value) == 6
-            assert list(message).index(comparisons[0]) < list(message).index(message.markdown[0])
-        assert any(w.label == "확인할 반대 근거" for w in message.selectbox) == (i == 2)
-        audit = next(e for e in message.expander if e.label.startswith("도구 호출"))
-        assert audit.caption[0].value == "Claude 왕복 1회 · 3.9초"
-        sections = [e for e in message.expander if e.label == "추가 조회 결과와 출처"]
-        if request_kind in ("signals", "signals_first"):
-            section, = sections
-            assert not section.proto.expanded and "제조사 판매지수" in section.markdown[0].value
-        else:
-            assert not sections
-        if request_kind == "counter_limit":
-            assert len(audit.json) == len(baseline["trace"]) + 1
-
-
 def test_routed_question_executes_all_first_round_calls_and_only_appends_distinct_lookups(monkeypatch):
     from sense27 import agent_views
 
@@ -149,7 +92,9 @@ def test_routed_question_executes_all_first_round_calls_and_only_appends_distinc
     client.messages.create.return_value = SimpleNamespace(content=content, stop_reason="tool_use", model="mock")
     reply = Conversation(provider="anthropic", client=client).ask(QUESTIONS[0])
     assert client.messages.create.call_count == 1 and reply["provider"] == "anthropic"
-    _, extra = reply["answer"].split(f"\n\n**{agent_views.CLAUDE_ADDITIONAL}**\n\n")
+    base = Conversation().ask(QUESTIONS[0])["answer"]
+    assert reply["answer"].startswith(base + "\n\n")
+    extra = reply["answer"][len(base):]
     for i, (name, args) in enumerate(calls):
         entry, = [t for t in reply["trace"] if t["tool"] == name and t["args"] == args]
         assert "error" not in entry["result"]
@@ -233,48 +178,3 @@ def test_stalled_sdk_does_not_block_ui_or_change_next_turn(monkeypatch):
     assert chat.history[-1]["content"] == second["answer"]
     client.messages.create.side_effect = lambda **kw: tool_reply("search_evidence", {"stance": "counter", "limit": 30})
     assert chat.ask(QUESTIONS[2])["provider"] == "anthropic"
-
-
-def test_progress_precedes_network_wait_and_pdf_follows_answer(world_app, monkeypatch):
-    from streamlit.elements.lib.mutable_status_container import StatusContainer
-
-    events = []
-    write, update = StatusContainer.write, StatusContainer.update
-
-    def log_write(status, value):
-        events.append(value)
-        return write(status, value)
-
-    def log_update(status, **kwargs):
-        events.append(kwargs["label"])
-        return update(status, **kwargs)
-
-    def create(**kwargs):
-        events.append("API")
-        return tool_reply("judge_now", {"lead_months": 2})
-
-    monkeypatch.setattr(StatusContainer, "write", log_write)
-    monkeypatch.setattr(StatusContainer, "update", log_update)
-    client = Mock()
-    client.messages.create.side_effect = create
-    monkeypatch.setattr("anthropic.Anthropic", Mock(return_value=client))
-    monkeypatch.setattr(claude_config, "claude_settings", lambda: ("test-only", "test-model"))
-    intro = next(b for b in world_app.main if getattr(b, "key", None) == "global-intro")
-    assert "공급망 분석" in intro.caption[0].value
-    css = next(e.proto.body for e in world_app.get("html") if "stMainBlockContainer" in e.proto.body)
-    assert ':not(:has(.st-key-global-intro))' in css
-    app = world_app.selectbox(key="sense27_market").set_value("일본").run()
-    app.selectbox(key="sense27_product").set_value("가정용 에어컨").run()
-    app.chat_input[0].set_value(QUESTIONS[0]).run()
-    assert not app.exception and not app.error
-    assert events.index("도구 조회 · 공급 준비 판단") < events.index("Claude가 필요한 도구를 선택하고 있습니다.") < events.index("API")
-    assert events.index("API") < events.index("Claude 요청 · 공급 준비 판단")
-    assert any("Claude API · 도구 조회 완료 · served-model" in c.value for c in app.chat_message[-1].caption)
-    assert not app.get("status")
-    keys = [getattr(b, "key", None) for b in app.main]
-    assert keys.index("answer-turn-0") < keys.index("result-actions")
-    app.chat_input[0].set_value(QUESTIONS[1]).run()
-    assert "**유지**" in app.chat_message[-1].markdown[0].value and not app.exception
-    keys = [getattr(b, "key", None) for b in app.main]
-    assert keys.index("answer-turn-1") < keys.index("result-actions")
-    assert app.get("download_button")

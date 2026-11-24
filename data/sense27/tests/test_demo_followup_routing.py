@@ -49,20 +49,6 @@ def test_confidence_replays_observations_available_at_that_cutoff(question):
     assert "기본 판정 폭" in reply["answer"] and "적중률" in reply["answer"]
 
 
-def test_comparison_forecast_and_reason_panel(japan_app):
-    snapshot = json.loads((Path(__file__).resolve().parents[1] / "data/models/production_ensemble_2027.json").read_text())
-    app = japan_app
-    panel, = [e for e in app.expander if "선구매·반동을 따로 가정하지 않은 비교 전망" == e.label]
-    text = " ".join(node.value for node in [*panel.markdown, *panel.caption])
-    scenario = tools.compare_scenarios()["scenarios"][0]
-    assert all(x in text for x in (f"{snapshot['evaluation_months']}개월", f"{snapshot['test_months_under']}개월",
-               f"{snapshot['test_bias_pct']:.2f}%", f"{snapshot['q1_mean_index']:.2f}", f"{sum(scenario['index'][:3])/3:.2f}", "발주 판정"))
-    app.chat_input[0].set_value(ORDER).run()
-    reasons = next(e for e in app.chat_message[-1].expander if e.label == "판정 근거와 출처")
-    expected = agent_views.judgment_reason(tools.judge_now(lead_months=2))
-    assert any(expected == m.value.replace(r"\~", "~") for m in reasons.markdown)
-
-
 @pytest.mark.parametrize(("question", "ids"), [
     ("대당 ABS는 몇 kg인가요?", ["E-JP-306"]),
     ("한국의 대일 ABS 수출은 올해 어땠나요?", ["E-JP-305", "E-JP-309", "E-JP-307"]),

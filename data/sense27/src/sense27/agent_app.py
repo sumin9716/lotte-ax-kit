@@ -17,7 +17,7 @@ from . import agent_views as view
 from . import series, tools
 from .agent_conditions import (BAND, LEAD_INPUT, SHORT_BAND, Context, MissingBandValue, conditional_lead, inputs,
                                normalize_number_commas, requests_new_lead, scenario_in)
-from .claude_config import claude_timeout_seconds, environment_settings
+from .claude_config import claude_timeout_seconds
 from .historical_queries import historical_answer
 from .scenarios import ScenarioError, effective_params
 
@@ -189,7 +189,7 @@ class Turn:
 class Conversation:
     """한 사용자 대화의 상태와 도구 기록. Streamlit에서는 session_state에 하나씩 둔다."""
 
-    def __init__(self, provider="offline", model=None, client=None, *, settings=environment_settings):
+    def __init__(self, provider="offline", model=None, client=None, *, settings=None):
         if provider not in ("offline", "anthropic"):
             raise ValueError("provider는 offline 또는 anthropic입니다.")
         self.provider, self.model, self.client = provider, model, client
@@ -227,7 +227,7 @@ class Conversation:
             try:
                 extra, response_model = self._online(q, working, turn, needs_tool, deadline)
                 if extra:
-                    answer = extra if needs_tool else answer + f"\n\n**{view.CLAUDE_ADDITIONAL}**\n\n" + extra
+                    answer = extra if needs_tool else answer + "\n\n" + extra
                 used = "anthropic"
             except Exception as e:
                 # SDK 오류 본문에는 인증 정보가 들어갈 수 있다.
@@ -628,7 +628,13 @@ class Conversation:
         return response
 
     def _online(self, question, ctx, turn, needs_tool, deadline):
-        api_key, configured_model = self.settings()
+        if self.settings is None:
+            # 화면이 넘기지 않으면 예전처럼 환경 변수와 저장소 설정 파일에서 찾는다.
+            from .claude_config import claude_settings
+
+            api_key, configured_model = claude_settings()
+        else:
+            api_key, configured_model = self.settings()
         model = self.model or configured_model
         if self.client is None:
             if not api_key:

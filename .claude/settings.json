@@ -17,7 +17,8 @@
       "Bash(python scripts/run_pipeline.py *)",
       "Bash(python -m pytest *)",
       "Bash(python -m kit.profile *)",
-      "Bash(.venv/bin/python *)"
+      "Bash(.venv/bin/python *)",
+      "Bash(bash scripts/codex.sh *)"
     ]
   },
   "hooks": {

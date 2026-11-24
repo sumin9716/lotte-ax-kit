@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from sense27 import forecast
+from sense27 import agent_views, tools
 from sense27.agent_app import Conversation
 
 
@@ -79,14 +79,40 @@ def test_reduction_explains_average_and_cites_last_order_and_production_months(l
     chat = Conversation()
     chat.ask(f"발주시차 {lead}개월")
     reply = chat.ask(REDUCTIONS[0])
-    path, = [t for t in reply["trace"] if t["tool"] == "forecast.path"]
-    months = path["result"]["months"]
-    assert months == forecast.path(**path["args"])["months"]
-    assert path["args"]["as_of"] == judgment(reply)["result"]["as_of"]["production"]
-    assert months[-1] == "2028-03" and months[-(lead + 3)] == last_order
+    assert {t["tool"] for t in reply["trace"]} <= {spec["name"] for spec in tools.TOOL_SPECS}
+    rows = judgment(reply)["result"]["scenarios"]
+    assert {(s["path_end"], s["reduce_checked_until"]) for s in rows} == {("2028-03", last_order)}
     text = reply["preview"]
     assert text in reply["answer"] and "3개월 평균지수가 축소 기준선 이하" in text
-    assert f"생산 경로는 {months[-1]}까지" in text and f"마지막 발주월은 {last_order}" in text
+    assert text.count(f"생산 전망은 {rows[0]['path_end']}까지") == 1
+    assert text.count(f"마지막 발주월은 {last_order}") == 1
+
+
+def test_reduction_uses_each_rows_reported_bounds_without_deriving_dates():
+    result = tools.judge_now(lead_months=2, changes=CHANGES)
+    rows = result["scenarios"]
+    for row in rows:
+        row.update(path_end="2028-04", reduce_checked_until="2027-12")
+    rows[1].update(path_end="2028-05", reduce_checked_until="2027-10")
+    rows[2].update(path_end=None, reduce_checked_until=None)
+    text = agent_views.reduction_schedule(result)
+    assert "| 시나리오 | 축소 시작 발주월 | 생산 경로의 마지막 달 | 마지막으로 검사한 발주월 |" in text
+    assert f"| {rows[0]['label']} | 계산 기간에 없음 | 2028-04 | 2027-12 |" in text
+    assert f"| {rows[1]['label']} | 계산 기간에 없음 | 2028-05 | 2027-10 |" in text
+    assert f"| {rows[2]['label']} | 계산 불가 | 확인 불가 | 확인 불가 |" in text
+
+
+def test_reduction_common_path_does_not_imply_checked_order_month():
+    result = tools.judge_now(lead_months=2, changes=CHANGES)
+    for row in result["scenarios"]:
+        row.update(path_end="2028-04", reduce_checked_until=None)
+    text = agent_views.reduction_schedule(result)
+    assert text.count("2028-04") == 1 and "마지막 발주월은 확인할 수 없습니다" in text
+    assert "| 계산 기간에 없음 |" not in text
+    result["scenarios"][0]["reduce_checked_until"] = "2027-10"
+    text = agent_views.reduction_schedule(result)
+    assert text.count("2028-04") == 1 and "2027-10" in text
+    assert "| 시나리오 | 축소 시작 발주월 | 마지막으로 검사한 발주월 |" in text
 
 
 @pytest.mark.parametrize("question", FITS)

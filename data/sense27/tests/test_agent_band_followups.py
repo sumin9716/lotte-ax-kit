@@ -47,7 +47,7 @@ def test_bare_width_after_judgment_explains_and_recalculates():
 def test_bare_width_without_context_waits_for_confirmation_then_lead():
     chat = Conversation()
     reply = chat.ask("폭을 15로")
-    assert reply["answer"] == "판정 폭을 15%로 바꾸라는 뜻인가요?"
+    assert reply["answer"] == "판정 폭을 15%로 바꾸라는 뜻입니까?"
     assert not reply["trace"] and not chat.context.changes
     reply = chat.ask("네")
     assert "발주시차가 필요" in reply["answer"]
@@ -59,7 +59,7 @@ def test_bare_width_after_an_intervening_question_does_not_use_old_judgment():
     chat = Conversation()
     chat.ask(FIRST)
     chat.ask("반론을 보여 줘")
-    assert "뜻인가요?" in chat.ask("폭을 15로")["answer"]
+    assert "뜻입니까?" in chat.ask("폭을 15로")["answer"]
     assert not chat.ask("아니요")["trace"]
     check_judgment(chat.ask(FIRST), "앞당김")
 
@@ -107,7 +107,7 @@ def test_grouped_band_rejects_full_value_and_keeps_previous_change(question):
     chat.ask(FIRST)
     check_judgment(chat.ask("판정 폭 12%면?"), "앞당김", 12)
     reply = chat.ask(question)
-    assert "15000" in reply["answer"] and "5~25" in reply["answer"]
+    assert reply["answer"] == "입력한 판정 폭 15000%는 허용 범위 5~25%를 벗어났습니다. 범위 안의 판정 폭을 입력해 주십시오."
     check_range_source(reply)
     check_judgment(chat.ask(FIRST), "앞당김", 12)
 
@@ -115,7 +115,7 @@ def test_grouped_band_rejects_full_value_and_keeps_previous_change(question):
 def test_invalid_bare_band_is_rejected_before_confirmation_or_lead_and_can_recover():
     chat = Conversation()
     reply = chat.ask("폭을 0.15로")
-    assert "0.15" in reply["answer"] and "5~25" in reply["answer"] and "다시" in reply["answer"]
+    assert "0.15" in reply["answer"] and "5~25" in reply["answer"] and "입력해 주십시오" in reply["answer"]
     assert "발주시차" not in reply["answer"]
     check_range_source(reply)
     assert not chat.context.changes and chat.context.pending is None and chat.context.band_to_confirm is None

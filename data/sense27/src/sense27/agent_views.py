@@ -1,11 +1,23 @@
 """한국어 답변에 표시할 수치와 근거를 도구 반환값에서만 가져온다."""
 from __future__ import annotations
 
+import re
+
 from .agent_conditions import RATIO_PARAMS
 
 
 def num(x, digits=1):
     return f"{x:,.{digits}f}".rstrip("0").rstrip(".") if digits else f"{x:,.0f}"
+
+
+def input_guidance(text):
+    """입력 요청과 오류 메시지를 사용자에게 표시할 때만 문체를 맞춘다."""
+    text = re.sub(r" 값 (\S+)이\(가\) 허용 범위 (\S+) 밖입니다$", r" 값이 허용 범위 \2 밖입니다(입력값 \1).", text)
+    for old, new in ((" 주세요.", " 주십시오."), ("없어요.", "없습니다."), ("부족해요.", "부족합니다."),
+                     ("늦어요.", "늦습니다."), ("않아요.", "않습니다.")):
+        if text.endswith(old):
+            return text.removesuffix(old) + new
+    return text
 
 
 def cards(result, claims=True):
@@ -54,17 +66,18 @@ def forecast(r):
              f"평년 대비 지수는 {annual['index']:.2f}입니다. 시나리오의 가정은 미검증입니다."]
     if r.get("abs_tonnes") is not None:
         lines.append("사용자가 주신 발주시차와 대당 ABS 사용량을 적용한 일본 내 생산 연동 소재량입니다. 회사별 판매량은 공개 자료에 없습니다.")
-    columns = ["발주월·생산월", "해당 월 일본 생산(대)", "생산지수"]
+    columns = ["기준월", "해당 월 일본 생산(대)", "생산지수"]
     if r.get("abs_index") is not None:
         columns.append("발주월 ABS 지수")
     if r.get("abs_tonnes") is not None:
         columns.append("발주월 ABS(톤)")
     lines.append("| " + " | ".join(columns) + " |\n|" + "---|" * len(columns))
     for i, month in enumerate(r["months"]):
-        row = [month, num(r["production"][i], 0), num(r["index"][i])]
-        for name in ("abs_index", "abs_tonnes"):
-            if r.get(name) is not None:
-                row.append(num(r[name][i], 2))
+        row = [month, f"{r['production'][i]:,.0f}", f"{r['index'][i]:,.1f}"]
+        if r.get("abs_index") is not None:
+            row.append(f"{r['abs_index'][i]:,.1f}")
+        if r.get("abs_tonnes") is not None:
+            row.append(f"{r['abs_tonnes'][i]:,.2f}")
         lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines[:1]) + "\n\n" + "\n".join(lines[1:])
 
@@ -134,11 +147,11 @@ def what_if(r):
              else f"표시 자릿수에서 변경 전후 모두 {new_index}이고")
     pct = r["delta"]["year_total_pct"]
     if pct > 0:
-        production = f"+{pct:.2f}% 늘어요."
+        production = f"+{pct:.2f}% 늘어납니다."
     elif pct < 0:
-        production = f"줄어요({pct:.2f}%)."
+        production = f"줄어듭니다({pct:.2f}%)."
     else:
-        production = f"그대로예요(변화율 {pct:.2f}%)."
+        production = f"그대로입니다(변화율 {pct:.2f}%)."
     summary = f"{intro} {condition} 연간 생산지수는 {index}, 연간 생산량은 {production}"
     return summary + ("\n\n" + "\n".join(changes) if len(changes) > 1 else "")
 
@@ -149,18 +162,18 @@ def _distinguishability(r):
     tied = [group for group in r["indistinguishable"] if len(group) > 1]
     as_of = r["as_of"]["production"]
     if len(tied) == 1 and len(tied[0]) == len(labels):
-        text = f"{as_of} 생산 실적으로는 {len(labels)}개 시나리오를 서로 구분할 수 없어요."
+        text = f"{as_of} 생산 실적으로는 {len(labels)}개 시나리오를 서로 구분할 수 없습니다."
     elif tied:
         groups = [" · ".join(labels[sid] for sid in group) for group in tied]
-        text = f"{as_of} 생산 실적으로는 다음 묶음 안의 시나리오를 서로 구분할 수 없어요. " + " / ".join(groups) + "."
+        text = f"{as_of} 생산 실적으로는 다음 묶음 안의 시나리오를 서로 구분할 수 없습니다. " + " / ".join(groups) + "."
     else:
-        text = f"{as_of} 생산 실적에서 관측 가능한 가정을 기준으로 시나리오를 구분했어요."
+        text = f"{as_of} 생산 실적에서 관측 가능한 가정을 기준으로 시나리오를 구분했습니다."
     if not any(s["compatible"] for s in r["scenarios"]):
-        text += " 적용한 가정과 관측값이 일치하는 시나리오가 없어요."
+        text += " 적용한 가정과 관측값이 일치하는 시나리오가 없습니다."
     release = min((a["distinguishable_from"] for a in r["axes"]
                    if a["status"] == "구분 불가" and a["distinguishable_from"]), default=None)
     if release:
-        text += f" 아직 구분되지 않은 가정을 확인할 첫 실적 공표월은 **{release}**입니다."
+        text += f" 가정을 대조할 수 있는 첫 실적은 **{release}**에 공표됩니다."
     return text
 
 
@@ -172,34 +185,67 @@ def scenario_fit(r):
     return "\n".join(lines)
 
 
-def reduction_schedule(r, months):
+def rebound_timing(r, rows):
+    lines = [f"{r['as_of']['production']} 생산 실적으로는 반동이 올 달 하나를 알 수 없습니다. 다음은 시나리오의 미검증 가정입니다."]
+    for scenario, applied in rows:
+        default = scenario["params"]
+        original = default["rebound_start"] if default["payback_ratio"] else "반동 없음"
+        start = applied["rebound_start"] if applied["payback_ratio"] else "반동 없음"
+        value = f"{start} (사용자 가정 · 시나리오 기본값 {original})" if start != original else start
+        lines.append(f"- {scenario['label']} · {value}")
+    release = next(a["distinguishable_from"] for a in r["axes"] if a["param"] == "rebound_start")
+    if release:
+        lines.extend(["", f"반동 시작 가정을 점검할 첫 실적 공표월 · {release}"])
+    return "\n".join(lines)
+
+
+def reduction_schedule(r):
     rows = r["scenarios"]
     first = min((s["reduce_order_from"] for s in rows if s["reduce_order_from"]), default=None)
     if first:
         names = ", ".join(s["label"] for s in rows if s["reduce_order_from"] == first)
         summary = f"가장 이른 축소 시작 발주월은 {names} 시나리오의 **{first}**입니다."
-    elif any(s["window_index"] is None for s in rows):
-        summary = "현재 자료로 확인할 수 있는 축소 시작 발주월이 없어요."
+    elif any(s.get("reduce_checked_until") is None for s in rows):
+        summary = "현재 자료로 확인할 수 있는 축소 시작 발주월이 없습니다."
     else:
-        summary = "모든 시나리오에서 계산 기간에 축소를 시작할 발주월이 없어요."
-    lines = [f"{summary} 발주시차 {r['lead_months']}개월을 적용했어요. " + _distinguishability(r),
-             "", "| 시나리오 | 축소 시작 발주월 |", "|---|---|"]
+        summary = "모든 시나리오에서 계산 기간에 축소를 시작할 발주월이 없습니다."
+    common, columns = {}, {}
+    for key, label in (("path_end", "생산 경로의 마지막 달"), ("reduce_checked_until", "마지막으로 검사한 발주월")):
+        values = {row.get(key) for row in rows}
+        if len(values) == 1:
+            common[key] = values.pop()
+        else:
+            columns[key] = label
+
+    headings = ["시나리오", "축소 시작 발주월", *columns.values()]
+    lines = [f"{summary} 발주시차 {r['lead_months']}개월을 적용했습니다. " + _distinguishability(r),
+             "", "| " + " | ".join(headings) + " |", "|" + "---|" * len(headings)]
     for row in rows:
-        month = row["reduce_order_from"] or ("계산 불가" if row["window_index"] is None else "계산 기간에 없음")
-        lines.append(f"| {row['label']} | {month} |")
-    window = 3  # judge.now는 발주시차 뒤 연속 세 달의 지수를 평균한다.
-    definition = f"축소 시작 발주월은 해당 발주에 대응하는 생산 {window}개월 평균지수가 축소 기준선 이하가 되는 첫 발주월"
-    offset = r["lead_months"] + window
-    if len(months) >= offset:
-        limit = f"생산 경로는 {months[-1]}까지여서 이 시차로 검사할 수 있는 마지막 발주월은 {months[-offset]}이에요."
+        month = row["reduce_order_from"] or ("계산 기간에 없음" if row.get("reduce_checked_until") else "계산 불가")
+        cells = [row["label"], month, *(row.get(key) or "확인 불가" for key in columns)]
+        lines.append("| " + " | ".join(cells) + " |")
+
+    definition = "축소 시작 발주월은 해당 발주에 대응하는 생산 3개월 평균지수가 축소 기준선 이하가 되는 첫 발주월"
+    path_end, checked = common.get("path_end"), common.get("reduce_checked_until")
+    if path_end and checked:
+        note = f"{definition}입니다. 생산 전망은 {path_end}까지이므로, 이 발주시차로 판단할 수 있는 마지막 발주월은 {checked}입니다."
     else:
-        limit = "현재 자료로는 마지막 발주월을 확인할 수 없어요."
-    lines.extend(["", f"{definition}이며, {limit}"])
+        note = f"{definition}입니다."
+        if "path_end" in common:
+            note += f" 생산 전망은 {path_end}까지입니다." if path_end else " 생산 경로의 마지막 달은 확인할 수 없습니다."
+        if "reduce_checked_until" in common:
+            note += f" 마지막으로 검사한 발주월은 {checked}입니다." if checked else " 검사한 마지막 발주월은 확인할 수 없습니다."
+    lines.extend(["", note])
     return "\n".join(lines)
 
 
-def judge_overview(r, *, user_band=False):
-    summary = f"{r['order_month']} 발주 판정은 **{r['decision']['now'] or '판정 보류'}**입니다."
+def _missing_observations(r):
+    missing = [a["label"] for a in r["axes"] if a["param"] in r["needs"]]
+    return f" 이 기준월에는 판정에 필요한 관측값({', '.join(missing)})이 없습니다." if missing else ""
+
+
+def judge_overview(r, *, user_band=False, changes=()):
+    summary = f"{r['order_month']} 발주 판정은 **{r['decision']['now'] or '판정 보류'}**입니다." + _missing_observations(r)
     indices = {s["window_index"] for s in r["scenarios"]}
     if len(indices) == 1 and None not in indices:
         summary += f" 모든 시나리오의 평균지수는 **{next(iter(indices)):.1f}**입니다."
@@ -208,9 +254,14 @@ def judge_overview(r, *, user_band=False):
     if len(rules) == 1:
         band, threshold = next(iter(rules))
         if band is not None and threshold is not None:
-            context += f" · 판정 폭 {str(band).removesuffix('.0')}%, {str(threshold).removesuffix('.0')} 이상이면 앞당김"
+            context += f" · 판정 폭 {band:.10g}%, {threshold:.10g} 이상이면 앞당김"
     if user_band:
         context += " · 판정 폭은 사용자 가정"
+    labels = {a["param"]: a["label"] for a in r["axes"]}
+    for c in changes:
+        if c["param"] != "band_pct":
+            unit = "배" if c["op"] == "mult" else ""
+            context += f" · 사용자 가정 {labels[c['param']]} {c['value']}{unit}"
     summary += f" ({context})"
     header = "| 시나리오 | 평균지수 | 준비 판정 | 축소 시작 발주월 |"
     separator = "|---|---:|---|---|"
@@ -221,20 +272,24 @@ def judge_overview(r, *, user_band=False):
     lines = [header, separator]
     for s in r["scenarios"]:
         index = f"{s['window_index']:.1f}" if s["window_index"] is not None else "계산 불가"
-        line = f"| {s['label']} | {index} | {s['action_now'] or '판정 보류'} | {s.get('reduce_order_from') or '계산 기간에 없음'} |"
+        reduction = s.get("reduce_order_from") or ("계산 불가" if s["window_index"] is None else "계산 기간에 없음")
+        line = f"| {s['label']} | {index} | {s['action_now'] or '판정 보류'} | {reduction} |"
         if per_scenario:
             band, threshold = s.get("band_pct"), s.get("advance_threshold")
-            band_text = str(band).removesuffix(".0") + "%" if band is not None else "미확인"
-            threshold_text = str(threshold).removesuffix(".0") if threshold is not None else "미확인"
+            band_text = f"{band:.10g}%" if band is not None else "미확인"
+            threshold_text = f"{threshold:.10g}" if threshold is not None else "미확인"
             line += f" {band_text} | {threshold_text} |"
         lines.append(line)
     return summary + "\n\n" + "\n".join(lines) + "\n\n지수는 소수 첫째 자리로 표시하며, 판정에는 반올림 전 값을 사용합니다."
 
 
-def judge(r):
+def judge(r, *, changes=()):
+    if "lead_months" in r["needs"]:
+        return "소재 발주시차가 필요합니다. 수지 발주가 일본 에어컨 생산보다 몇 달 앞서는지 알려 주십시오." + _missing_observations(r)
+    lines = [judge_overview(r, changes=changes)]
     if r["needs"]:
-        return "소재 발주시차가 필요합니다. 수지 발주가 일본 에어컨 생산보다 몇 달 앞서는지 알려 주세요."
-    lines = [judge_overview(r), r["decision"]["basis"]]
+        return lines[0]
+    lines.append(r["decision"]["basis"])
     axes = [x for x in r["axes"] if x["status"] == "구분 불가"]
     if axes:
         labels = ", ".join(a["label"] for a in axes)
@@ -246,7 +301,7 @@ def judge(r):
 
 def render(name, r):
     if "error" in r:
-        return f"도구가 계산을 완료하지 못했습니다. {r['error']}"
+        return f"도구가 계산을 완료하지 못했습니다. {input_guidance(r['error'])}"
     if name in ("get_evidence", "search_evidence"):
         return cards(r)
     if name == "observed_signals":
@@ -277,7 +332,10 @@ def render(name, r):
         return "\n".join(f"- {e['name']} · {regions.get(e['region'], e['region'])} · {e['start']}~{e['end']} · " +
                          marks.get(e["verified"], "검증 상태 미확인") for e in r["events"]) or "해당 일정이 없습니다."
     if name == "list_scenarios":
-        lines = [f"- {s['id']} · {s['label']}" for s in r["scenarios"]]
-        lines += [f"- {p['label']} ({p['param']}) · 기본 {p['default']} · 범위 {p['range']} · 미검증 가정" for p in r["parameters"]]
+        lines = [f"- {s['label']}" for s in r["scenarios"]]
+        for p in r["parameters"]:
+            lo, hi = p["range"]
+            span = f"{lo}부터 {hi}까지" if p["param"] == "rebound_start" else f"{lo}~{hi}"
+            lines.append(f"- {p['label']} · 기본값 {p['default']} · 허용 범위 {span} · 미검증 가정")
         return "\n".join(lines)
     raise ValueError(f"표시할 수 없는 도구 {name}")

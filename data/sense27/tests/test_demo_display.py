@@ -31,7 +31,7 @@ def check_display_ranges(message):
 
 def test_sidebar_answers_use_literal_ranges():
     app = AppTest.from_file(str(APP)).run()
-    for label in ("최근 시장 신호", "시나리오별 생산 전망", "ABS 공급 준비 시점", "판단의 반대 근거"):
+    for label in ("최근 시장 신호", "시나리오별 생산 전망", "ABS 공급 준비 시점", "반대 근거"):
         next(b for b in app.sidebar.button if b.label == label).click().run()
         assert not app.exception and not app.error
         message = app.chat_message[-1]
@@ -111,10 +111,19 @@ def test_demo_preview_history_sidebar_and_reset():
         assert ("사용자 가정" in text) == (question == QUESTIONS[1])
         assert text.count("| 112.7 |") == 4 and "반올림 전" in text
         assert "반대 근거" not in text and all(not e.proto.expanded for e in msg.expander)
+        panel = next(e for e in msg.expander if "출처" in e.label)
+        details = panel.markdown[0].value
+        assert "발주시차를 적용한 세 달의 평균 생산지수로 판단하면 모든 시나리오의 발주 판정이 같습니다." in details
+        assert "가리켜요." not in details
+        assert ("사용자가 지정한 판정 폭(%)을 적용한 결과입니다." in details) == (question == QUESTIONS[1])
+        calls = [json.loads(e.value) if isinstance(e.value, str) else e.value for e in msg.json]
+        raw = next(c["출력"] for c in calls if c["도구"] == "judge_now")
+        assert raw["decision"]["basis"].endswith("같은 판정을 가리켜요.")
+        assert raw["notes"][-1] in [m.value for m in panel.markdown]
         for frame in msg.dataframe:
             assert "판정 구간 지수" not in frame.value.columns
             assert not frame.value.isna().any().any()
-    next(b for b in app.button if b.label == "판단의 반대 근거").click().run()
+    next(b for b in app.button if b.label == "반대 근거").click().run()
     assert not app.exception
     msg = app.chat_message[-1]
     assert re.findall(r"E-JP-\d+", msg.markdown[0].value) == ["E-JP-023", "E-JP-024"]
@@ -144,6 +153,16 @@ def test_index_display_keeps_decision_when_rounding_meets_threshold():
     assert result["scenarios"][0]["window_index"] == 109.96
 
 
+def test_tonnage_questions_show_readable_scenario_ranges_and_month_header():
+    app = AppTest.from_file(str(APP)).run()
+    choice = ask(app, "대당 3kg, 발주시차 두 달로 계산해 주세요").markdown[0].value
+    assert "A_demand_holds" not in choice and "remaining_excess_rate" not in choice
+    assert "기본값" in choice and r"허용 범위 0.0\~1.0" in choice
+    assert "허용 범위 2027-04부터 2027-12까지" in choice
+    result = ask(app, "수요 유지").markdown[0].value
+    assert "| 기준월 | 해당 월 일본 생산(대) | 생산지수 | 발주월 ABS 지수 | 발주월 ABS(톤) |" in result
+
+
 def test_followups_show_one_table_and_keep_evidence_collapsed():
     app = AppTest.from_file(str(APP)).run()
     ask(app, QUESTIONS[0])
@@ -165,7 +184,9 @@ def test_demo_reduction_after_evidence_and_after_new_chat():
     app = AppTest.from_file(str(APP)).run()
     for question in QUESTIONS:
         ask(app, question)
-    text = ask(app, "그럼 언제부터 줄여야 하나요?").markdown[0].value
+    answer = ask(app, "그럼 언제부터 줄여야 하나요?")
+    assert "도구 호출 3회" in [panel.label for panel in answer.expander]
+    text = answer.markdown[0].value
     assert text.count("| 계산 기간에 없음 |") == 4 and "사용자가 변경한 판정 폭" in text
     assert "2028-03" in text and "2027-11" in text
     next(b for b in app.sidebar.button if b.label == "새 대화").click().run()
@@ -215,7 +236,7 @@ def test_annual_indices_and_signed_change_on_screen_match_raw_tools():
     first = msg.markdown[0].value.split("\n\n")[0]
     assert "4월에서 7월로 늦추면" in first and "미검증 가정" in first
     assert f"{raw['before']['year_total']['index']:.2f}에서 {raw['after']['year_total']['index']:.2f}으로 바뀌고" in first
-    assert f"{raw['delta']['year_total_pct']:+.2f}% 늘어요" in first
+    assert f"{raw['delta']['year_total_pct']:+.2f}% 늘어납니다" in first
 
 
 def test_single_and_annual_forecasts_keep_two_decimals_even_for_whole_indices():
@@ -225,7 +246,7 @@ def test_single_and_annual_forecasts_keep_two_decimals_even_for_whole_indices():
     assert "| 100.00 |" in agent_views.annual_units([result])
     cut = tools.what_if("B_fast_from_april", [{"param": "payback_ratio", "op": "set", "value": 1}])
     pct = cut["delta"]["year_total_pct"]
-    assert pct < 0 and f"줄어요({pct:+.2f}%)" in agent_views.render("what_if", cut).split("\n\n")[0]
+    assert pct < 0 and f"줄어듭니다({pct:+.2f}%)" in agent_views.render("what_if", cut).split("\n\n")[0]
 
 
 def test_multiple_changed_assumptions_and_unchanged_production():
@@ -234,13 +255,13 @@ def test_multiple_changed_assumptions_and_unchanged_production():
         {"param": "payback_ratio", "op": "set", "value": 0.9},
     ])
     summary, items = agent_views.what_if(changed).split("\n\n")
-    assert "미검증 가정" in summary and f"{changed['delta']['year_total_pct']:+.2f}% 늘어요" in summary
+    assert "미검증 가정" in summary and f"{changed['delta']['year_total_pct']:+.2f}% 늘어납니다" in summary
     assert items.splitlines() == ["- 반동이 시작되는 달 · 2027년 4월 → 7월", "- 초과분 중 선구매 비율 · 70% → 90%"]
     earlier = tools.what_if("C_late_and_long", [{"param": "rebound_start", "op": "set", "value": "2027-04"}])
     assert "7월에서 4월로 앞당기면" in agent_views.what_if(earlier)
     unchanged = tools.what_if("B_fast_from_april", [{"param": "band_pct", "op": "set", "value": 15}])
     text = agent_views.what_if(unchanged)
-    assert "10%에서 15%로 바꾸면" in text and "그대로예요(변화율 0.00%)" in text
+    assert "10%에서 15%로 바꾸면" in text and "그대로입니다(변화율 0.00%)" in text
 
 
 def test_different_scenario_bands_are_shown_in_rows():

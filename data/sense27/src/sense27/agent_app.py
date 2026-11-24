@@ -127,15 +127,18 @@ class Conversation:
         if validation and not re.search(r"(?:기기|냉방|제품|에너지효율)\s*(?:모델)?의?\s*성능", q):
             from .model_validation import answer_validation
             return answer_validation(turn), False
-        tax_case = ("2019" in q and re.search(r"증세|소비세|세금|세율|선구매|반동", q)) or (
+        tax_case = ("2019" in q and re.search(r"증세|소비세|세금|세율|선구매|반동|반납\s*(?:률|비율)", q)) or (
             re.search(r"증세|소비세\s*인상", q) and not re.search(r"20\d{2}", q))
         if tax_case:
-            past = turn.call("get_evidence", ids=["E-JP-220", "E-JP-101"])
+            past = turn.call("get_evidence", ids=["E-JP-220", "E-JP-303", "E-JP-101"])
             text = view.render("get_evidence", past)
             if not any("error" not in card for card in past.get("cards", [])):
                 return text, False
-            return (text + "\n\n제조사 판매·생산은 비계절조정 전월비이고, 소매 판매는 별도 조사입니다. "
-                    "저장된 비교 기간 밖의 수치와 증세만의 효과는 이 자료에서 확인할 수 없습니다."), False
+            limit = ("제조사 판매·생산은 비계절조정 전월비이고, 소매 판매는 별도 조사입니다. "
+                     "저장된 비교 기간 밖의 수치와 증세만의 효과는 이 자료에서 확인할 수 없습니다.")
+            if re.search(r"반납\s*(?:률|비율)|2027.{0,12}반동", q):
+                text = "이 사례만으로 2027년 반납률을 정할 수 없습니다. 본선 전망의 반납률은 시나리오 가정입니다.\n\n" + text
+            return text + "\n\n" + limit, False
         facility = re.search(r"톈진|천진|텐진|동관|둥관|중국\s*(?:현지\s*)?(?:공장|법인)|일본\s*(?:거래처|고객)", q)
         if facility and re.search(r"납품|납입|공급량|판매량|매출|몇\s*톤|공급했|판매했", q):
             text = ("롯데케미칼 중국 생산거점에서 일본 고객에게 실제로 납품했는지와 그 물량은 공개 자료에서 확인되지 않습니다. "
@@ -159,9 +162,11 @@ class Conversation:
         ids = re.findall(r"E-(?:JP|CTX)-\d{3}", q.upper())
         if ids:
             return turn.answer("get_evidence", ids=ids), True
-        if re.search(r"사업\s*기회|사업성|중국\s*법인|공급\s*기회", q):
-            text = "중국산 완제품 증가를 근거로 중국 생산업체에 ABS 공급 가능성을 확인할 수 있습니다. 현지 법인의 실제 납품은 미확인 가설입니다."
-            return text + "\n\n" + turn.answer("get_evidence", ids=["E-CTX-008", "E-JP-010", "E-CTX-002", "E-JP-018"]), True
+        if re.search(r"사업\s*기회|사업성|중국\s*법인|공급\s*기회|(?:파나소닉|광저우).{0,20}(?:구매|조달|영업)", q):
+            text = ("영업 확인 후보는 파나소닉 광저우 공장 내 조달 창구입니다. 일본향 일부 모델은 생산 이전 계획이 있어 "
+                    "2027년 대상 모델과 조립지, 외장 사출업체와 수지 발주자, 승인 등급을 차례로 확인해야 합니다. "
+                    "롯데 ABS 채택 여부와 납품 물량은 공개 자료에서 확인되지 않았습니다.")
+            return text + "\n\n" + turn.answer("get_evidence", ids=["E-JP-010", "E-JP-300", "E-JP-301", "E-JP-302", "E-CTX-008"]), False
 
         catalog = self.catalog
         year = next(p["default"][:4] for p in catalog["parameters"] if p["param"] == "rebound_start")
@@ -211,6 +216,14 @@ class Conversation:
                 text += " 대화에서 바꾼 가정은 이 과거 재생에 적용되지 않습니다."
             source = turn.call("lookup_series", series_name="jp_production", start=start, end=end)
             return text + "\n\n" + "\n".join(source.get("citations", [])), False
+
+        if re.search(r"다이킨|Daikin|ダイキン", q, re.I) and re.search(r"반동|수요|선구매|교체|가격\s*인상", q):
+            evidence = turn.call("get_evidence", ids=["E-JP-304"])
+            text = view.render("get_evidence", evidence)
+            notes = evidence["cards"][0].get("notes")
+            if notes:
+                text += "\n\n" + notes
+            return text, False
 
         if re.search(r"반동.{0,8}(?:몇\s*월|언제)|한\s*달로\s*(?:찍|정해)|언제.{0,7}구분", q):
             r = turn.call("judge_now")

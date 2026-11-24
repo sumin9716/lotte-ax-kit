@@ -38,8 +38,8 @@ case "${1:-create}" in
   status)
     for i in $(seq 1 "$N"); do read -r WT BR <<<"$(slot "$i")"; [ -d "$WT" ] || continue
       echo "== $BR ($WT)"
-      echo "메인에만 있는 커밋:"; git -C "$MAIN" log --oneline "$BR..$CUR" | head
-      echo "$BR에만 있는 커밋:"; git -C "$MAIN" log --oneline "$CUR..$BR" | head
-      git -C "$WT" status --short | head; done ;;
+      echo "메인에만 있는 커밋:"; git -C "$MAIN" log -10 --oneline "$BR..$CUR"
+      echo "${BR}에만 있는 커밋:"; git -C "$MAIN" log -10 --oneline "$CUR..$BR"
+      git -C "$WT" status --short | sed -n '1,10p'; done ;;
   *) echo "사용: bash scripts/worktree.sh [create|sync|status]"; exit 1 ;;
 esac

@@ -1,6 +1,6 @@
 PY ?= .venv/bin/python
 .PHONY: setup setup-legacy check run app app-legacy test smoke indicators connect
-.PHONY: sense-check sense-accept sense-strict sense-demo sense-app sense-eval sense-backtest
+.PHONY: sense-check sense-accept sense-strict sense-demo sense-app sense-eval sense-backtest sense-regression sense-verify
 setup:      ## 본선 가상환경과 저장 자료 검사
 	bash scripts/setup_env.sh
 setup-legacy: ## 고객별 단기 예측 모의 과제팩 준비
@@ -22,5 +22,5 @@ connect:    ## Claude Code ↔ Codex 연결(Codex CLI·로그인 확인·플러�
 	bash scripts/connect_codex.sh --install
 
 # 본선 SENSE-27. PY는 루트에서 해석한 뒤 하위 make에 전달한다.
-sense-check sense-accept sense-strict sense-demo sense-app sense-eval sense-backtest:
+sense-check sense-accept sense-strict sense-demo sense-app sense-eval sense-backtest sense-regression sense-verify:
 	$(MAKE) -C data/sense27 PY="$(if $(findstring /,$(PY)),$(abspath $(PY)),$(PY))" $(@:sense-%=%)

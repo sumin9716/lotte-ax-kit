@@ -1,7 +1,7 @@
 PY ?= $(or $(firstword $(wildcard .venv/bin/python ../../.venv/bin/python)),python3)
 export PYTHONPATH := src
 
-.PHONY: check validate test accept strict demo numbers app eval backtest
+.PHONY: check validate test accept strict demo numbers app eval backtest regression verify
 check: validate test          ## 병합 전 필수 게이트 (지금 통과한다)
 
 validate:
@@ -30,3 +30,12 @@ eval:
 
 backtest:                      ## 과거 일본 내 생산 실적과 전망 오차 대조
 	$(PY) evals/backtest_prebuy.py
+
+regression:
+	$(PY) evals/run_evals.py --cases evals/regression_questions.yaml
+
+verify:                        ## 본선 계산 검사와 대화 평가를 순차 실행
+	$(MAKE) check
+	$(MAKE) accept
+	$(MAKE) eval
+	$(MAKE) regression

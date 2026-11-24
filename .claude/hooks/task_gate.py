@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """품질 검사 훅(TaskCompleted·TeammateIdle): 팀원이 작업을 '완료'로 바꾸거나 쉬러 갈 때 검사한다.
 
-검사: ① 파이썬 문법 ② data/raw 원본 변경 ③ 어댑터(adapters/contest.py가 있고 data/raw에 자료가 있으면 표준 테이블 점검) ④ 테스트(pytest)
+본선은 data/raw 원본과 SENSE-27의 make check를 검사한다. --legacy 모의팀은 문법·원본·어댑터·모의 테스트를 검사한다.
 - 실패하면 exit 2 → 완료가 막히고 이유가 팀원에게 전달된다.
 - 같은 작업이 3번 막히면 그다음 시도는 통과시킨다(무한 반복 방지). 3번째 차단 메시지는 팀원에게
   '이 경고를 리드에게 전하라'고 시키고, 경고는 .claude/gate_warnings.log에도 남긴다.
@@ -11,6 +11,8 @@
 - 끄기: touch .claude/gate_off  (다시 켜기: rm .claude/gate_off)
 - 결과(통과·막힘·마지막 차단·문제 남은 채 통과)는 에이전트 관제판(127.0.0.1:4820)에도 알린다. 관제판이 꺼져 있으면 그냥 넘어간다.
 """
+from __future__ import annotations
+
 import hashlib
 from datetime import datetime
 import json
@@ -163,6 +165,42 @@ def check_tests() -> list[str]:
     return []
 
 
+def active_profile() -> str:
+    """직접 시작한 세션은 본선, 예전 ax-team 세션은 모의 검사로 연결한다."""
+    explicit = os.environ.get("AX_TEAM_PROFILE")
+    if explicit:
+        if explicit not in {"sense27", "legacy"}:
+            raise ValueError(f"알 수 없는 팀 설정: {explicit}")
+        return explicit
+    pane = os.environ.get("TMUX_PANE")
+    if pane and os.environ.get("TMUX"):
+        try:
+            session = subprocess.run(["tmux", "display-message", "-p", "-t", pane, "#{session_name}"],
+                                     capture_output=True, text=True, timeout=3)
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            pass
+        else:
+            if session.returncode == 0 and session.stdout.strip() == "ax-team":
+                return "legacy"
+    return "sense27"
+
+
+def check_sense27() -> list[str]:
+    root = ROOT / "data" / "sense27"
+    command = ["make", "check"]
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=300)
+    if result.returncode == 0:
+        return []
+    tail = (result.stdout + result.stderr).strip().splitlines()[-18:]
+    return ["본선 검사 실패(make -C data/sense27 check):\n  " + "\n  ".join(tail)]
+
+
+def checks_for(profile: str):
+    if profile == "legacy":
+        return (check_syntax, check_raw, check_adapter, check_tests)
+    return (check_raw, check_sense27)
+
+
 def team_key(d: dict) -> str | None:
     """막힌 횟수를 나눠 셀 기준(팀 = 리드 세션). 알 수 없으면 None(그때는 기록을 비우지 않는다).
 
@@ -226,6 +264,12 @@ def wording(d: dict) -> dict:
 
 
 def main():
+    if sys.argv[1:] == ["--init-raw"]:
+        problems = check_raw()
+        if problems:
+            print("\n".join(problems), file=sys.stderr)
+            return 2
+        return 0
     try:
         d = json.loads(sys.stdin.read() or "{}")
     except ValueError:
@@ -237,12 +281,19 @@ def main():
     who = d.get("teammate_name") or "?"
 
     problems = []
-    for f in (check_syntax, check_raw, check_adapter, check_tests):
+    try:
+        profile = active_profile()
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    for f in checks_for(profile):
         try:
             problems += f()
+        except OSError as e:
+            problems.append(f"{f.__name__}: {e}")
         except subprocess.TimeoutExpired:
             problems.append(f"{f.__name__}: 시간 초과")
-        if problems and f is check_syntax:
+        if problems and (f is check_syntax or (profile == "sense27" and f is check_raw)):
             break  # 문법이 틀리면 테스트까지 돌릴 필요 없음
 
     try:

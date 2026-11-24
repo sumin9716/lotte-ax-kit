@@ -1,4 +1,12 @@
-# 첨단소재 수요예측 스타터 키트 (롯데 AX 챌린지 2026 본선용)
+# 롯데 AX 챌린지 첨단소재 수요예측
+
+## 2027년 본선 SENSE-27
+
+일본의 가정용 에어컨 생산과 수입 통계를 조회하고, 선구매와 반동 시나리오를 바꿔 ABS 공급 준비 시점을 살펴보는 프로젝트예요. 소스·데이터·근거 카드는 [SENSE-27](data/sense27/README.md)에 있어요. [본선 과제문](docs/ref/본선_과제문.md)에서 평가 기준을 확인할 수 있어요.
+
+루트에서 `make setup`으로 환경을 준비하고 `make app`으로 본선 대화 화면을 열어요. `make sense-check`는 통계·근거 검증, `make sense-accept`는 전망·판정 계약, `make sense-eval`은 골든 질문 평가, `make sense-backtest`는 일본 내 생산 실적과 전망 오차를 대조해요. [인계 검증 결과](data/sense27/docs/eval_report.md) · [3분 시연 대본](data/sense27/docs/05_시연_발표.md)
+
+## 고객별 단기 예측 모의 과제팩
 
 본선 당일 폴더째 열어 바로 쓰는 키트예요. 자료를 표준 테이블로 바꾸는 **어댑터**만 새로 쓰면
 예측(사다리) → 과거 검증 → P10~P90 구간 → 경고 → 영업 FCST 보정 → Agent → 화면 → 제출 파일까지 한 번에 돌아가요.
@@ -7,15 +15,15 @@
 ## 처음 한 번 (맥북)
 ```bash
 cd lotte-ax-kit
-bash scripts/setup_env.sh        # 가상환경·패키지 설치 → 환경 점검 → 모의 과제팩 실행 → 테스트
+bash scripts/setup_env.sh --legacy  # 모의 과제팩 실행과 테스트
 # .env 에 OPENAI_API_KEY (또는 ANTHROPIC_API_KEY) 넣기
 .venv/bin/python scripts/smoke_llm.py      # 실제 모델로 도구 호출 한 바퀴 시험
 .venv/bin/python -m streamlit run app.py   # 화면
 bash scripts/connect_codex.sh --install    # Claude Code ↔ Codex 연결(Codex CLI·로그인·OpenAI 공식 플러그인)
 ```
-`make setup / run / app / test / smoke / indicators`로도 돼요.
+`make setup-legacy`, `make run`, `make app-legacy`, `make test`로도 실행할 수 있어요.
 
-## 본선 당일 흐름 (자세한 시간표: PLAYBOOK.md)
+## 모의 과제팩 실행 순서
 1. 받은 자료를 `data/raw/`에 그대로 복사 → `python -m kit.profile data/raw outputs/profile.md`
 2. `cp adapters/contest_template.py adapters/contest.py` → 파일·열 이름 채우기 (docs/06_어댑터_작성법.md)
 3. `python scripts/run_pipeline.py --adapter adapters.contest --raw data/raw [--origin 2026-10] [--keys 예측단위,제품군]`

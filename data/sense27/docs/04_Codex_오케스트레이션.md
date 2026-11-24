@@ -25,10 +25,15 @@ OpenAI가 공개한 방식(https://openai.com/index/navier-stokes-solution/, 202
 
 Codex 서브에이전트는 명시적으로 요청해야 뜨고, 부모 세션의 샌드박스 설정을 물려받는다. 세션마다 git worktree와 소유 경로를 나눈다(`docs/03_아키텍처.md` 7절). 세션당 동시 스레드 상한은 설정의 `agents.max_concurrent_threads_per_session`으로 조정한다(문서: https://learn.chatgpt.com/docs/agent-configuration/subagents). 프로젝트 전용 에이전트 정의는 `.codex/agents/*.toml`에 있다.
 
+이 프로젝트는 상위 `lotte-ax-kit` 저장소 안에 있다. 이 Mac에서는 기존 Codex 작업 폴더 세 곳을 사용한다. 각 슬롯의 본선 경로는 `data/sense27/`이다. 시작 전에 저장소 루트에서 다음을 확인한다.
+
 ```bash
-git init && git add -A && git commit -m "kit v2: japan rac"
-for b in eng judge ev rt qa doc; do git worktree add ../s27-$b -b $b; done
+git worktree list
+bash scripts/worktree.sh status
+bash scripts/team.sh --dry-run
 ```
+
+표의 브랜치 이름은 역할 이름이다. 각 라운드에서 독립 쓰기 작업을 빈 슬롯에 배정한다. 작업 중인 슬롯에 새 작업을 배정하기 전에 현재 변경을 먼저 통합한다.
 
 | 세션 | 브랜치 | 할 일 | 띄울 서브에이전트 |
 |---|---|---|---|
@@ -157,7 +162,7 @@ make strict 결과를 docs/ai_usage_log.md에 '시작 시점 대비' 표로 남�
 
 | 시각 | 할 일 | 병렬 |
 |---|---|---|
-| T ~ T+0:30 | 저장소 초기화, worktree 6개, API 키·모델 확인 | — |
+| T ~ T+0:30 | 본선 경로·작업 폴더·검사 상태와 선택한 시연 모드 확인 | — |
 | T+0:30 ~ T+3:00 | R1: S1 엔진 세 벌, S3 근거 검증·조사 | S4 런타임 뼈대, S5 채점기 |
 | T+3:00 ~ T+3:30 | **G1 (Claude)** — 가정 값, 판정 폭, 모호 지점 결정 | Codex는 계속 |
 | T+3:30 ~ T+6:30 | R2: S2 판정 도구, S3 가정 보정 | S4 화면, S5 레드팀, S6 초안 |

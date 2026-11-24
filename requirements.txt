@@ -8,4 +8,4 @@ matplotlib>=3.8
 openai>=1.60
 anthropic>=0.40
 python-dotenv>=1.0
-pytest>=8.0
+-r data/sense27/requirements.txt

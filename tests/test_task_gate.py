@@ -69,3 +69,71 @@ def test_wording_differs_for_idle_and_completion():
     assert idle["before"] == "쉬러 가기 전에 고쳐 주세요" and "app-engineer" in idle["what"]
     assert "완료" not in idle["before"] + idle["retry"]
     assert done["before"] == "완료로 바꾸기 전에 고쳐 주세요" and "작업 '4'(model-engineer)" == done["what"]
+
+
+def test_profiles_choose_their_own_checks(monkeypatch):
+    monkeypatch.delenv("AX_TEAM_PROFILE", raising=False)
+    monkeypatch.delenv("TMUX", raising=False)
+    assert gate.active_profile() == "sense27"
+    assert gate.checks_for("sense27") == (gate.check_raw, gate.check_sense27)
+    monkeypatch.setenv("AX_TEAM_PROFILE", "legacy")
+    assert gate.active_profile() == "legacy"
+    assert gate.checks_for("legacy") == (gate.check_syntax, gate.check_raw, gate.check_adapter, gate.check_tests)
+
+
+def test_preexisting_legacy_tmux_session_keeps_its_gate(monkeypatch):
+    import subprocess
+
+    monkeypatch.delenv("AX_TEAM_PROFILE", raising=False)
+    monkeypatch.setenv("TMUX", "/tmp/socket,100,0")
+    monkeypatch.setenv("TMUX_PANE", "%1")
+    def get_session(cmd, **kwargs):
+        assert cmd == ["tmux", "display-message", "-p", "-t", "%1", "#{session_name}"]
+        return subprocess.CompletedProcess(cmd, 0, "ax-team\n")
+    monkeypatch.setattr(gate.subprocess, "run", get_session)
+    assert gate.active_profile() == "legacy"
+    monkeypatch.setenv("AX_TEAM_PROFILE", "sense27")
+    assert gate.active_profile() == "sense27"
+
+
+def test_team_launch_preview_binds_prompt_and_data_to_profile():
+    import subprocess
+
+    for args, profile, folder, session, prompt in [
+        ([], "sense27", "data/sense27/data", "ax-sense27", "prompts/06_팀.md"),
+        (["tmux"], "sense27", "data/sense27/data", "ax-sense27", "prompts/06_팀.md"),
+        (["--legacy", "tmux"], "legacy", "data/raw", "ax-team", "prompts/06_팀_모의.md"),
+        (["tmux", "--legacy"], "legacy", "data/raw", "ax-team", "prompts/06_팀_모의.md"),
+    ]:
+        out = subprocess.check_output(["bash", "scripts/team.sh", *args, "--dry-run", "담당 시험"],
+                                      cwd=ROOT, text=True)
+        assert f"profile={profile}\n" in out and f"data={ROOT / folder}\n" in out
+        assert f"session={session}\n" in out and f"prompt={prompt}\n" in out
+        assert (ROOT / prompt).read_text().strip() in out and out.rstrip().endswith("담당 시험")
+
+
+def test_sense27_fourth_failure_allows_handoff_with_warning(tmp_path):
+    import io
+    import sys
+    from unittest.mock import patch
+
+    warnings = tmp_path / "warnings.log"
+    events = []
+    with (
+        patch.dict(gate.os.environ, {"AX_TEAM_PROFILE": "sense27"}),
+        patch.object(gate, "ROOT", tmp_path),
+        patch.object(gate, "STATE", tmp_path / "state.json"),
+        patch.object(gate, "WARNLOG", warnings),
+        patch.object(gate, "check_raw", return_value=[]),
+        patch.object(gate, "check_sense27", return_value=["본선 검사 실패"]),
+        patch.object(gate, "notify", side_effect=lambda data, result, *args: events.append(result)),
+        patch.object(sys, "argv", ["task_gate.py"]),
+    ):
+        codes = []
+        for _ in range(4):
+            with patch.object(sys, "stdin", io.StringIO('{"task_id":"4","team_name":"session-sense27"}')):
+                codes.append(gate.main())
+    assert codes == [2, 2, 2, 0]
+    assert events == ["block", "block", "last", "forced"]
+    text = warnings.read_text()
+    assert "마지막 차단" in text and "4번째 시도" in text and "본선 검사 실패" in text

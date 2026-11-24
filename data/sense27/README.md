@@ -5,66 +5,45 @@ LOTTE AX Challenge 2026 본선 — 롯데케미칼 첨단소재 「2027 수요�
 **핵심 질문** — 2027년 일본 에어컨 시장의 선구매와 그 뒤 반동에 따라, 롯데케미칼은 언제 ABS 공급 준비를 앞당기고 언제 준비 물량을 줄여야 하는가?
 ① 전망과 ② 판단으로 나눈 전체 문장과 선정 이유는 `docs/02_주제선정.md`.
 
-## 지금 들어 있는 것과 없는 것
+## 실행
 
-| 있음 (`make check` 통과) | 없음 (Codex가 만들 것) |
+저장소 루트에서 `make setup`으로 의존성을 설치하고, `make sense-app`으로 대화 화면을 열어요. 기본 모드는 저장된 공개 통계와 근거 카드를 사용해 오프라인으로 계산해요. 화면에서 OpenAI를 선택하면 서버에 설정한 API 키와 모델을 사용해요. Claude Code Max는 이 프로젝트를 개발하고 검토하는 세션이에요.
+
+| 본선 폴더에서 실행 | 확인할 내용 |
 |---|---|
-| 수집한 공개 통계 7종과 다시 받는 스크립트 | **① 전망 엔진** `forecast.py` — 명세와 합격 기준 27개만 있음 |
-| 통계 조회, 평년 기준선과 백테스트, 관측 신호 요약(과거 시점 재생 포함) | **② 판정 도구** `judge.py` — 명세와 합격 기준 14개만 있음 |
-| 근거 카드 35건. 통계에서 계산한 17건은 테스트가 값을 다시 계산 | 근거 2회 검증(11건이 스니펫 확인 단계) |
-| 시나리오 4개, 가정 7개(전부 미검증으로 표기) | 가정 값 확정(`docs/DECISIONS.md` D-01~D-07) |
-| 도구 11개와 함수 호출용 스키마, 명령줄 | LLM 연결(`agent_app.py`), 채팅 UI |
-| 런타임 시스템 프롬프트, 골든 질문 16개, Codex 에이전트 정의 7개 | 평가 채점기, 발표 자료 |
+| `make check` | 데이터 정합성, 기본 동작과 회귀 검사 |
+| `make accept` | 2027년 월별 전망 27개와 공급 판단 14개 계약 |
+| `make demo` | 같은 대화에서 전망 → 반동 시점 변경 → 발주시차를 반영한 판단 |
+| `make app` | 질문, 도구 호출, 월별 지수, 근거 자료를 함께 보는 화면 |
+| `make eval` | 다회차 질문에서 호출 인자, 답변 수치와 인용을 대조하는 오프라인 평가 |
+| `make strict` | 원문 확인 정도와 미검증 가정 등 발표할 때 밝혀야 할 항목 |
+| `make numbers` | 저장한 통계에서 데이터 노트의 수치를 다시 계산 |
 
-**모델은 들어 있지 않다.** 전망·판정 도구를 부르면 미구현 오류가 돌아온다. `make accept`가 전부 통과하면 구현이 끝난 것이다.
-합격 기준 테스트는 참조 구현으로 검증하지 않았다(`docs/DECISIONS.md` D-07).
+이 하위 폴더만 따로 쓰는 환경은 `python -m pip install -e ".[dev,app]"`로 설치해요. 개별 명령은 아래처럼 실행해요.
 
-## 바로 실행
-
-```bash
-pip install -r requirements.txt
-make check                      # 정합성 + 지금 통과해야 하는 테스트
-make demo                       # LLM 없이 관측 신호, 시나리오, 반대 근거 출력
-make accept                     # ①·② 합격 기준 (구현 전에는 실패)
-make strict                     # 남은 검증 부채 목록
-make numbers                    # 데이터 노트의 숫자 다시 계산
+```sh
 PYTHONPATH=src python -m sense27.cli signals --as-of 2026-07
-PYTHONPATH=src python -m sense27.cli series jp_imports --start 2026-06 --partner China
+PYTHONPATH=src python -m sense27.cli forecast B_fast_from_april --lead 2
+PYTHONPATH=src python -m sense27.cli judge --lead 2
+PYTHONPATH=src python -m sense27.cli chat "4월부터 빠른 반동이면?" "반동이 7월로 늦어지면?"
+python evals/run_evals.py --cases evals/regression_questions.yaml
 ```
 
-`make`가 없는 환경(Windows 등)에서는 `pip install -e ".[dev]"` 뒤에 `python scripts/check.py`, `python -m pytest -q -m "not contract"`, `sense27 signals`를 쓴다.
+## 무엇을 판단할 수 있나요
 
-## 구조
+공개 통계의 계산 범위는 일본 내 4.0kW 이하 분리형 에어컨 실내기예요. 네 시나리오가 2027년 생산을 어떻게 바꾸는지 비교하고, 사용자가 준 발주시차에 따라 공급 준비 판단을 계산해요. 대당 ABS 사용량까지 주면 일본 내 생산에 연동된 소재량으로 환산해요. 고객별 발주와 롯데케미칼의 공급 점유율은 공개 통계에서 확인할 수 없어요.
 
-```
-AGENTS.md                      Codex 작업 규칙
-.codex/agents/*.toml           서브에이전트 정의 (구현·심판·조사·반대 근거·검증·통합·레드팀)
-docs/01~06                     요구사항, 주제, 아키텍처와 계산 명세, 오케스트레이션, 시연·발표, 데이터 노트
-docs/DECISIONS.md              게이트에서 정할 것
-docs/ai_usage_log.md           AI 활용 기록 (1차 평가 자료)
-data/series/*.csv              수집한 공개 통계
-data/scenarios/*.yaml          시나리오와 가정
-data/evidence/*.jsonl          근거 카드 정본 (inbox/는 조사 에이전트 작업 공간)
-data/calendar/events_2027.yaml 2027 규제·휴일·성수기
-src/sense27/series.py          통계 조회
-src/sense27/baseline.py        평년 기준선, 백테스트, 잡음 분포
-src/sense27/signals.py         관측 신호 요약
-src/sense27/scenarios.py       시나리오 읽기·검증·조건 변경
-src/sense27/forecast.py        ① 전망 엔진 (미구현, 계약만)
-src/sense27/judge.py           ② 판정 도구 (미구현, 계약만)
-src/sense27/evidence.py        근거 로딩·검증·검색
-src/sense27/tools.py           Agent 도구 11개 + TOOL_SPECS + dispatch
-src/sense27/cli.py             명령줄 (비상 시연 수단)
-tests/test_data.py             지금 통과하는 테스트
-tests/contract/                합격 기준 (make accept)
-prompts/system_prompt.md       런타임 Agent 지침
-evals/golden_questions.yaml    답변 채점용 질문
-scripts/                       게이트, 수집·집계 스크립트
-```
+과거 시점 질문에는 실적 귀속월과 공표 시차를 반영한 발주월을 표시해요. 과거 통계는 저장한 판본으로 다시 계산해요. 추후 개정 전의 값은 별도로 보관하지 않았어요. 실적 조회·조건부 전망·사업 판단은 각각 데이터 범위와 가정이 달라요. [가정과 결정 기록](docs/DECISIONS.md) · [원문과 출처 간 차이](docs/conflicts.md)
 
-## 시작 순서
+## 구현과 검증
 
-1. `docs/04_Codex_오케스트레이션.md` 2절대로 저장소와 worktree를 만든다.
-2. 본선에서 쓸 수 있는 API 키·모델을 확인한다(런타임 선택에 필요).
-3. R1 프롬프트 셋(S1 엔진, S3 근거, S4·S5 런타임·채점기)을 동시에 시작한다.
-4. R1이 끝나면 `docs/04` 6절의 출력물만 가지고 G1을 한다.
+| 위치 | 역할 |
+|---|---|
+| `src/sense27/series.py`, `baseline.py`, `signals.py` | 공개 통계, 동월 기준선과 과거 검증, 시점별 시장 신호 |
+| `forecast.py`, `judge.py`, `scenarios.py` | 조건 변경과 월별 전망, 현재 판단과 과거 재생 |
+| `agent_app.py`, `tools.py`, `ui/app.py` | 대화 상태, 도구 호출과 결과 표시 |
+| `data/evidence/`, `data/series/`, `data/scenarios/` | 출처와 기간, 원시 시계열, 공개한 가정 |
+| `tests/`, `evals/` | 계산과 날짜·근거 회귀, 다회차 답변 평가 |
+| `docs/ai_usage_log.md`, `docs/05_시연_발표.md` | 독립 검증 기록과 시연 자료 |
+
+본선은 상위 저장소에서 버전을 관리해요. 팀 시작은 루트에서 `bash scripts/team.sh`, 시작 설정만 확인할 때는 `bash scripts/team.sh --dry-run`을 사용해요.

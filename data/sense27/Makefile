@@ -1,7 +1,7 @@
-PY ?= python3
+PY ?= $(or $(firstword $(wildcard .venv/bin/python ../../.venv/bin/python)),python3)
 export PYTHONPATH := src
 
-.PHONY: check validate test accept strict demo numbers
+.PHONY: check validate test accept strict demo numbers app eval backtest
 check: validate test          ## 병합 전 필수 게이트 (지금 통과한다)
 
 validate:
@@ -10,17 +10,23 @@ validate:
 test:
 	$(PY) -m pytest -q -m "not contract"
 
-accept:                       ## 합격 기준: ① 전망 엔진, ② 판정 도구 (구현 전에는 실패한다)
+accept:                       ## 전망과 판정의 모든 계약 검사
 	$(PY) -m pytest -q -m contract
 
 strict:                       ## 발표 전 목표: 스니펫 근거·미검증 가정·미구현 0
 	$(PY) scripts/check.py --strict
 
-demo:                         ## LLM 없이 조회 도구 출력 확인
-	$(PY) -m sense27.cli signals
-	$(PY) -m sense27.cli signals --as-of 2026-07
-	$(PY) -m sense27.cli scenarios
-	$(PY) -m sense27.cli evidence "" --stance counter
+demo:                         ## 한 대화에서 전망, 조건 변경, 공급 판단
+	$(PY) -m sense27.cli chat "4월부터 빠른 반동 시나리오를 보여 주세요." "반동이 4월에서 7월로 늦어지면?" "발주시차가 두 달이면 지금 공급 준비를 앞당겨야 하나요?"
 
 numbers:                      ## docs/06 데이터 노트의 숫자 다시 계산
 	$(PY) scripts/signal_checks.py data/series
+
+app:
+	$(PY) -m streamlit run ui/app.py
+
+eval:
+	$(PY) evals/run_evals.py
+
+backtest:                      ## 과거 일본 내 생산 실적과 전망 오차 대조
+	$(PY) evals/backtest_prebuy.py

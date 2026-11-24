@@ -7,6 +7,9 @@
 #   bash scripts/codex.sh --slot 2 task --write --background "..."   # Codex 작업 폴더 2에서 고치기(1·2·3)
 #   bash scripts/codex.sh status | result | cancel   (작업 폴더 것은 --slot N status)
 set -euo pipefail
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}
+# Finder·예약 실행에서도 Homebrew의 Node와 Codex를 찾는다.
+export PATH="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
 cd "$(dirname "$0")/.."
 # --slot N: Codex 작업 폴더 N(1=lotte-ax-kit-codex, 2=-codex2, 3=-codex3)에서 실행(리드가 cd 없이 부를 수 있게)
 if [ "${1:-}" = --slot ]; then
@@ -15,9 +18,8 @@ if [ "${1:-}" = --slot ]; then
   [ -d "$W" ] || { echo "Codex 작업 폴더가 없어요: bash scripts/worktree.sh"; exit 1; }
   cd "$W"; shift 2
 fi
-export DEVELOPER_DIR=${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}
-C=$(ls -d "$HOME"/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs 2>/dev/null | sort -V | tail -1)
-[ -n "$C" ] || { echo "Codex 플러그인이 없어요: bash scripts/connect_codex.sh --install"; exit 1; }
+C=$(printf '%s\n' "$HOME"/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | sort -V | tail -1)
+[ -f "$C" ] || { echo "Codex 플러그인이 없어요: bash scripts/connect_codex.sh --install"; exit 1; }
 if [ "${1:-}" = task ] && printf '%s ' "$@" | grep -q -- '--write' && [ "$(basename "$PWD")" = lotte-ax-kit ] && [ -z "${ALLOW_MAIN_WRITE:-}" ]; then
   echo "메인 폴더에서 Codex가 파일을 고치는 건 막아 뒀어요. Codex 작업 폴더에서 실행하세요: cd ../lotte-ax-kit-codex && bash scripts/codex.sh task --write ..."; exit 1
 fi

@@ -57,6 +57,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="sense27", description="SENSE-27 명령줄")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    a = sub.add_parser("chat", help="오프라인 Agent에 같은 대화의 질문을 차례로 전달")
+    a.add_argument("questions", nargs="+", metavar="질문")
+
     a = sub.add_parser("signals", help="최근 관측 신호 요약")
     a.add_argument("--as-of")
     a.add_argument("--json", action="store_true")
@@ -91,6 +94,14 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("args", nargs="?", default="{}")
 
     ns = ap.parse_args(argv)
+    if ns.cmd == "chat":
+        from .agent_app import Conversation
+
+        chat = Conversation()
+        for question in ns.questions:
+            reply = chat.ask(question)
+            print(f"\n질문  {question}\n\n{reply['answer']}")
+        return 0
     if ns.cmd == "signals":
         result = tools.dispatch("observed_signals", {"as_of": ns.as_of})
         return _show(result) if ns.json else _signals(result)

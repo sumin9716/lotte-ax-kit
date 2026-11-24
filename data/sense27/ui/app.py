@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from inspect import signature
 from pathlib import Path
 from urllib.parse import quote
 
@@ -35,6 +36,13 @@ VERIFICATION = {"brief": "대회 브리핑", "snippet_only": "검색 결과 발�
 KIND = {"FACT": "사실", "ESTIMATE": "추정", "ASSUMPTION": "가정"}
 COLORS = ["#235b9b", "#c16b37", "#338776", "#805494"]
 
+# 1.40의 표 width는 픽셀만 받으며, 차트·버튼에는 width 인자가 없다.
+STRETCH = {"width": "stretch"}
+LEGACY_STRETCH = {"use_container_width": True}
+CHART_WIDTH = STRETCH if "width" in signature(st.altair_chart).parameters else LEGACY_STRETCH
+BUTTON_WIDTH = STRETCH if "width" in signature(st.button).parameters else LEGACY_STRETCH
+TABLE_WIDTH = STRETCH if signature(st.dataframe).parameters["width"].default == "stretch" else LEGACY_STRETCH
+
 
 def plot_monthly(months, lines, unit, key):
     """모두 같은 월에 대응하는 도구 출력 열만 그린다."""
@@ -58,7 +66,7 @@ def plot_monthly(months, lines, unit, key):
             color="#7b828a", strokeDash=[4, 4]
         ).encode(y="기준:Q")
         line = baseline + line
-    st.altair_chart(line.properties(height=230), use_container_width=True, key=key)
+    st.altair_chart(line.properties(height=230), key=key, **CHART_WIDTH)
 
 
 def market_snapshot():
@@ -133,7 +141,7 @@ def evidence_for_turn(trace):
     return list(cards.values()), list(dict.fromkeys(citations))
 
 
-def result_chart(tool, result, key):
+def result_chart(tool, result, key, forecasts):
     if tool == "compare_scenarios":
         st.markdown("**시나리오별 일본 내 생산 지수** · 평년 동월 = 100")
         plot_monthly(result["months"], {s["label"]: s["index"] for s in result["scenarios"]}, "생산 지수", key)
@@ -149,26 +157,30 @@ def result_chart(tool, result, key):
                         if source:
                             row[scenario["label"]] = str(source["params"][p["param"]])
                     rows.append(row)
-                st.dataframe(rows, hide_index=True, use_container_width=True)
+                st.dataframe(rows, hide_index=True, **TABLE_WIDTH)
     elif tool == "what_if":
         before, after = result["before"], result["after"]
         st.markdown(f"**{after['scenario']['label']} · 조건 변경 전후 생산 지수** · 평년 동월 = 100")
         plot_monthly(after["months"], {"변경 전": before["index"], "변경 후": after["index"]}, "생산 지수", key)
     elif tool == "run_forecast":
-        st.markdown(f"**{result['scenario']['label']}** · 평년 동월 = 100")
-        plot_monthly(result["months"], {"일본 내 생산": result["index"]}, "생산 지수", key)
+        if len(forecasts) > 1:
+            st.markdown("**시나리오별 일본 내 생산량**")
+            plot_monthly(result["months"], {name: path["production"] for name, path in forecasts.items()}, "대", key)
+        else:
+            st.markdown(f"**{result['scenario']['label']}** · 평년 동월 = 100")
+            plot_monthly(result["months"], {"일본 내 생산": result["index"]}, "생산 지수", key)
     elif tool == "judge_now":
         st.markdown("**시나리오별 공급 준비**")
         st.dataframe([{"시나리오": row["label"], "현재 판정": row["action_now"],
                        "판정 구간 지수": row["window_index"], "축소 시작 발주월": row["reduce_order_from"]}
-                      for row in result["scenarios"]], hide_index=True, use_container_width=True)
+                      for row in result["scenarios"]], hide_index=True, **TABLE_WIDTH)
         st.markdown("**지금 실적으로 판별할 수 있는 가정**")
         st.dataframe([{"가정": a["label"], "판별 상태": a["status"], "구분 가능 시점": a["distinguishable_from"]}
-                      for a in result["axes"]], hide_index=True, use_container_width=True)
+                      for a in result["axes"]], hide_index=True, **TABLE_WIDTH)
     elif tool == "judge_replay":
         st.dataframe([{"실적 기준월": s["as_of"], "발주월": s["order_month"], "생산 지수": s["production_index"],
                        "관측": s["reading"], "당시 판정": s["decision"]} for s in result["steps"]],
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, **TABLE_WIDTH)
 
 
 def render_turn(turn, number):
@@ -186,6 +198,12 @@ def render_turn(turn, number):
         charts = ("compare_scenarios", "what_if", "run_forecast", "judge_now", "judge_replay")
         changes = {c["result"]["after"]["scenario"]["label"]: c for c in trace
                    if c["tool"] == "what_if" and "after" in c["result"]}
+        raw_names = {i: c["result"]["scenario"]["label"] for i, c in enumerate(trace)
+                     if c["tool"] == "run_forecast" and "production" in c["result"]}
+        labels = list(raw_names.values())
+        run_names = {i: name if labels.count(name) == 1 else f"{name} · 계산 {n}"
+                     for n, (i, name) in enumerate(raw_names.items(), 1)}
+        forecasts = {name: trace[i]["result"] for i, name in run_names.items()}
         selected_change = None
         if len(changes) > 1:
             first_changed = next((i for i, c in enumerate(changes.values()) if any(c["result"]["delta"]["production"])), 0)
@@ -196,22 +214,25 @@ def render_turn(turn, number):
             if call["tool"] in charts and "error" not in call["result"]:
                 if call["tool"] == "what_if" and selected_change:
                     call = selected_change
-                result_chart(call["tool"], call["result"], f"reply-chart-{number}")
+                result_chart(call["tool"], call["result"], f"reply-chart-{number}", forecasts)
                 break
         assumptions, notes = {}, []
-        for call in trace:
+        for i, call in enumerate(trace):
             if call["tool"] == "what_if" and selected_change and call is not selected_change:
                 continue
             result = call["result"]
             detail = result.get("after", result)
             for row in detail.get("assumptions", []):
-                assumptions[row["param"]] = {"가정": row["label"], "값": str(row["value"]),
-                                             "검증": "검증됨" if row["verified"] else "미검증"}
+                assumption = assumptions.setdefault(row["param"], {
+                    "가정": row["label"], "검증": "검증됨" if row["verified"] else "미검증",
+                })
+                column = run_names[i] if len(forecasts) > 1 and i in run_names else "값"
+                assumption[column] = str(row["value"])
             notes.extend(detail.get("notes", []))
         if assumptions or notes:
             with st.expander("판단에 쓴 가정과 한계"):
                 if assumptions:
-                    st.dataframe(list(assumptions.values()), use_container_width=True, hide_index=True)
+                    st.dataframe(list(assumptions.values()), hide_index=True, **TABLE_WIDTH)
                 for note in dict.fromkeys(notes):
                     st.write(note)
         cards, citations = evidence_for_turn(trace)
@@ -240,7 +261,7 @@ def main():
         st.subheader("질문 선택")
         preset = None
         for label, question in QUESTIONS.items():
-            if st.button(label, use_container_width=True):
+            if st.button(label, **BUTTON_WIDTH):
                 preset = question
         st.divider()
         mode = st.selectbox("응답 방식", ["오프라인", "OpenAI"], help="오프라인은 저장된 자료와 규칙으로 답해요.")
@@ -248,7 +269,7 @@ def main():
         if mode == "OpenAI":
             model = st.text_input("모델명", placeholder="서버의 OPENAI_MODEL 사용").strip() or None
             st.caption("질문과 대화 맥락, 조회 결과가 설정된 OpenAI API로 전송돼요.")
-        reset = st.button("새 대화", use_container_width=True)
+        reset = st.button("새 대화", **BUTTON_WIDTH)
     sessions = st.session_state.setdefault("sense27_sessions", {})
     session_key = (mode, model)
     if reset or session_key not in sessions:

@@ -1,4 +1,5 @@
 """실제 네트워크 없이 Claude 시연의 왕복, 전체 대기 시간, 대기 중 표시를 확인한다."""
+from copy import deepcopy
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -19,7 +20,7 @@ QUESTIONS = (
 UNROUTED = "여기에서 무엇이 보입니까?"
 
 
-def test_app_and_mocked_claude_never_open_repository_settings(monkeypatch, tmp_path):
+def test_app_and_mocked_claude_never_open_repository_settings(single_round_claude, monkeypatch, tmp_path):
     import builtins
     import io
     from streamlit.testing.v1 import AppTest
@@ -55,7 +56,7 @@ def tool_reply(name, args):
     return SimpleNamespace(content=[call], stop_reason="tool_use", model="served-model")
 
 
-def test_demo_uses_one_request_per_turn_and_cacheable_static_prefix(monkeypatch):
+def test_demo_uses_one_request_per_turn_and_cacheable_static_prefix(single_round_claude, monkeypatch):
     monkeypatch.setattr(claude_config, "claude_settings", lambda: ("", "test"))
     client = Mock()
     chat = Conversation(provider="anthropic", client=client)
@@ -79,7 +80,7 @@ def test_demo_uses_one_request_per_turn_and_cacheable_static_prefix(monkeypatch)
     assert len({r["system"][1]["text"] for r in requests}) == len(QUESTIONS)
 
 
-def test_routed_question_executes_all_first_round_calls_and_only_appends_distinct_lookups(monkeypatch):
+def test_routed_question_executes_all_first_round_calls_and_only_appends_distinct_lookups(single_round_claude, monkeypatch):
     from sense27 import agent_views
 
     monkeypatch.setattr(claude_config, "claude_settings", lambda: ("", "test"))
@@ -95,13 +96,10 @@ def test_routed_question_executes_all_first_round_calls_and_only_appends_distinc
     base = Conversation().ask(QUESTIONS[0])["answer"]
     assert reply["answer"].startswith(base + "\n\n")
     extra = reply["answer"][len(base):]
-    for i, (name, args) in enumerate(calls):
+    for name, args in calls:
         entry, = [t for t in reply["trace"] if t["tool"] == name and t["args"] == args]
         assert "error" not in entry["result"]
-        if i == 0:
-            assert entry["trace_only"] and agent_views.render(name, entry["result"]) not in extra
-        else:
-            assert agent_views.render(name, entry["result"]) in extra
+        assert agent_views.render(name, entry["result"]) in extra
 
 
 @pytest.mark.parametrize(("raw", "seconds"), [
@@ -141,7 +139,9 @@ def test_connection_loss_after_new_result_keeps_offline_answer_and_sources(monke
     reply = Conversation(provider="anthropic", client=client).ask(UNROUTED)
     local = Conversation().ask(UNROUTED)
     assert reply["provider"] == "offline" and "private" not in reply["note"]
-    assert reply["answer"] == local["answer"] and reply["trace"] == local["trace"]
+    assert reply["answer"] == local["answer"] and not local["trace"]
+    completed, = reply["trace"]
+    assert completed["tool"] == "observed_signals" and completed["trace_only"]
 
 
 def test_stalled_sdk_does_not_block_ui_or_change_next_turn(monkeypatch):
@@ -172,9 +172,42 @@ def test_stalled_sdk_does_not_block_ui_or_change_next_turn(monkeypatch):
         assert second["provider"] == "offline" and "**유지**" in second["answer"]
         assert first["claude"]["round_trips"] == 1 and second["claude"]["round_trips"] == 0
         assert client.messages.create.call_count == 1
+        saved_turns = deepcopy((first, second, chat.history, chat.context))
     finally:
         release.set()
     pending.result(timeout=2)
+    assert (first, second, chat.history, chat.context) == saved_turns
     assert chat.history[-1]["content"] == second["answer"]
-    client.messages.create.side_effect = lambda **kw: tool_reply("search_evidence", {"stance": "counter", "limit": 30})
-    assert chat.ask(QUESTIONS[2])["provider"] == "anthropic"
+    client.messages.create.side_effect = [tool_reply("search_evidence", {"stance": "counter", "limit": 30}),
+                                          SimpleNamespace(content=[], stop_reason="end_turn", model="recovered")]
+    third = chat.ask(QUESTIONS[2])
+    assert third["provider"] == "anthropic" and third["model"] == "recovered"
+    assert [t["tool"] for t in third["trace"]] == ["search_evidence"]
+
+
+@pytest.mark.parametrize(("switch", "expected"), [(None, 2), ("1", 1)])
+@pytest.mark.parametrize("routed", [True, False])
+def test_switch_only_shortens_a_routed_question(monkeypatch, switch, expected, routed):
+    if switch is not None:
+        monkeypatch.setenv("SENSE27_CLAUDE_SINGLE_ROUND", switch)
+    first = tool_reply("judge_now", {"lead_months": 2}) if routed else tool_reply("observed_signals", {})
+    final = SimpleNamespace(content=[], stop_reason="end_turn", model="served-final")
+    client = Mock()
+    client.messages.create.side_effect = [first, final]
+    question = QUESTIONS[0] if routed else UNROUTED
+    reply = Conversation(provider="anthropic", client=client).ask(question)
+    count = expected if routed else 2
+    assert reply["provider"] == "anthropic"
+    assert client.messages.create.call_count == reply["claude"]["round_trips"] == count
+    assert reply["model"] == (first.model if count == 1 else final.model)
+    if count == 2:
+        block, = client.messages.create.call_args.kwargs["messages"][-1]["content"]
+        assert block["tool_use_id"] == first.content[0].id and not block["is_error"]
+
+
+def test_single_round_setting_in_file_and_environment_override(tmp_path, monkeypatch):
+    assert not claude_config.claude_single_round()
+    (tmp_path / ".env").write_text("SENSE27_CLAUDE_SINGLE_ROUND=1\n", encoding="utf-8")
+    assert claude_config.claude_single_round()
+    monkeypatch.setenv("SENSE27_CLAUDE_SINGLE_ROUND", "0")
+    assert not claude_config.claude_single_round()

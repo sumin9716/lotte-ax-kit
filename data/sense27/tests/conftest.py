@@ -10,8 +10,13 @@ from sense27 import claude_config
 def isolated_claude_config(tmp_path, monkeypatch):
     monkeypatch.setattr(claude_config, "PROJECT", tmp_path)
     for key in tuple(os.environ):
-        if key.startswith("ANTHROPIC_"):
+        if key.startswith(("ANTHROPIC_", "SENSE27_CLAUDE_")):
             monkeypatch.delenv(key)
+
+
+@pytest.fixture
+def single_round_claude(monkeypatch):
+    monkeypatch.setenv("SENSE27_CLAUDE_SINGLE_ROUND", "1")
 
 
 @pytest.fixture

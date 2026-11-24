@@ -7,6 +7,7 @@ import math
 import re
 import sys
 from collections import Counter
+from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from jsonschema import Draft202012Validator
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from sense27 import evidence, series, tools
+from sense27 import evidence, tools
 from sense27.report_data import build_report
 
 CITATION = re.compile(r"E-[A-Za-z]+-[0-9]+")
@@ -536,8 +537,12 @@ def check_purchase_report(kind, question, reply, calls):
         expected_rows = [[r["label"], f"{r['window_index']:.1f}" if r["window_index"] is not None else "계산 불가",
                           r["action_now"] or "보류", r["reduce_order_from"] or
                           ("계산 기간에 없음" if r["reduce_checked_until"] else "계산 불가")] for r in rows]
+        shown_rows = [list(row) for row in tables[0]["rows"]] if len(tables) == 1 else []
+        for row in shown_rows:
+            if len(row) == 4 and row[2] == "판정 보류":
+                row[2] = "보류"
         if (len(tables) != 1 or tables[0]["columns"] != ["시나리오", "평균지수", "준비 판단", "축소 시작 발주월"]
-                or sorted(tables[0]["rows"]) != sorted(expected_rows)):
+                or sorted(shown_rows) != sorted(expected_rows)):
             problems.append(("field", "보고서 시나리오별 지수·판정·축소 발주월 불일치"))
         args = next(a for name, a, _ in calls if name == "judge_now")
         scope = "사용자 지정" if any(c["param"] == "band_pct" for c in args.get("changes", [])) else "시나리오 기준"
@@ -546,11 +551,26 @@ def check_purchase_report(kind, question, reply, calls):
         conditions.update(f"{scope} 판정 폭 {r['band_pct']:g}% · 앞당김 기준 {r['advance_threshold']:g} 이상 · "
                           f"축소 기준 {r['reduce_threshold']:g} 이하" for r in rows)
         if action:
-            origin = series.parse_ym(judgment["order_month"])
-            start, end = (series.ym(series.shift(origin, lead + offset)) for offset in (0, 2))
-            # 계산식의 일치와 별개로 두 월의 수치 근거는 실제 반환값에서만 찾는다.
-            conditions.add(f"대상 생산 기간 {start}~{end} · 세 달 평균 생산지수")
-        if set(sections.get("적용한 발주 조건", [])) != conditions:
+            windows = {(r.get("window_start"), r.get("window_end")) for r in rows}
+            if not windows or any(not start or not end for start, end in windows):
+                problems.append(("field", "완료 판정 도구에 대상 생산 기간 누락"))
+            conditions.update(f"대상 생산 기간 {start}~{end} · 세 달 평균 생산지수" for start, end in windows)
+            # 현재 날짜가 달력 계산과 우연히 일치하는 경우도 검사한다.
+            # D-11 이전 저장 형식으로 다시 열었을 때 보고서가 생산 기간을 지어내면 안 된다.
+            legacy = deepcopy(reply)
+            for call in legacy["trace"]:
+                if call["tool"] == "judge_now":
+                    for row in call["result"].get("scenarios", []):
+                        row.pop("window_start", None)
+                        row.pop("window_end", None)
+            legacy_report = build_report(question, legacy)
+            if any("대상 생산 기간" in line and REPORT_DATE.search(line.partition("대상 생산 기간")[2])
+                   for section in legacy_report["sections"] for line in section["items"]):
+                problems.append(("field", "생산 구간이 없는 옛 판정 기록에서도 보고서에 대상 기간을 표시함"))
+        # 기간 앞에 이 턴의 발주월을 병기할 수 있다. 잘못된 발주월과 보류 시 지어낸 기간은 남겨서 검출한다.
+        stated = {line.removeprefix(f"발주월 {judgment['order_month']} · ") for line in sections.get("적용한 발주 조건", [])}
+        stated.discard("지수는 소수 첫째 자리로 표시하며, 판정에는 반올림 전 값을 사용합니다.")
+        if stated != conditions:
             problems.append(("field", "보고서의 적용 조건과 해당 턴의 판정 입력·기준선 불일치"))
 
     # 질문·모델명은 메타데이터다. 본문과 표, 사람이 읽는 출처 설명의 수치는 그 턴에서만 찾는다.
@@ -747,7 +767,14 @@ def check_judgment_reason(answer, result):
     """시연 직후의 이유 질문은 지수와 기준선의 비교로 답을 시작하고, 공통값의 이유를 설명한다."""
     paragraphs = re.split(r"\n\s*\n", answer.replace("*", "").strip())
     opening = paragraphs[0]
-    if len(paragraphs) > 1 and not re.search(r"\d", opening):
+    if re.fullmatch(r"(?:#+\s*)?판[단정]\s*이유\s*[:：]?", opening):
+        explanation = []
+        for p in paragraphs[1:]:
+            if "|" in p or re.match(r"(?:\d{4}-\d{2}\s+)?발주\s*판정은|반대\s*근거", p):
+                break
+            explanation.append(p)
+        opening = "\n".join(explanation)
+    elif len(paragraphs) > 1 and not re.search(r"\d", opening):
         opening += "\n" + paragraphs[1]
     rows = result["scenarios"]
     indices = {s["window_index"] for s in rows}
@@ -770,7 +797,9 @@ def check_judgment_reason(answer, result):
         r"(?:반동|선구매|시나리오|경로|가정)[^.?!\n]{0,50}(?:시작\s*전|이전|나뉘기\s*전|갈리기\s*전|갈라지기\s*전|"
         r"반영되기\s*전|달라지기\s*전|이후부터|전이|전입|전의|갈라지지|갈리지|달라지지|시작되지|나타나지)|"
         r"(?:같은|동일한|공통(?:된|의)?)\s*(?:관측|생산\s*(?:경로|전망)|가정|전제|입력|조건|기간|구간)|"
-        r"(?:생산\s*(?:경로|전망)|전제|입력|가정|구간|조건).{0,16}(?:공통|같|동일)",
+        r"(?:생산\s*(?:경로|전망)|전제|입력|가정|구간|조건).{0,16}(?:공통|같|동일)|"
+        r"(?:초과율|생산\s*몫|관측.{0,6}가정)[^.?!\n]{0,40}적용한?\s*값[이은는]?\s*"
+        r"(?:(?:모든|네|각)?\s*시나리오(?:에서|마다|에)?\s*)?(?:같|동일|공통)",
         "\n".join(p for p in paragraphs if "|" not in p).partition("반대 근거")[0],
     )
     errors = []

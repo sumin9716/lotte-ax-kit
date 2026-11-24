@@ -21,6 +21,20 @@ def judgment_reason(result):
             if exc.name != __package__ + ".judgment_reason":
                 raise
             lines = [basis]
+            rows = result["scenarios"]
+            rules = {(r["window_index"], r["advance_threshold"], r["reduce_threshold"]) for r in rows}
+            action = result["decision"]["now"]
+            if len(rules) == 1 and action in ("앞당김", "유지", "축소") and not result["needs"]:
+                index, high, low = rules.pop()
+                relation = {"앞당김": f"앞당김 기준선 {high:.10g} 이상",
+                            "유지": f"축소 기준선 {low:.10g} 초과, 앞당김 기준선 {high:.10g} 미만",
+                            "축소": f"축소 기준선 {low:.10g} 이하"}[action]
+                lines = [f"석 달 평균지수는 약 {index:.1f}이고, 반올림 전 값이 {relation}이어서 {action}입니다."]
+                ids = {r["id"] for r in rows}
+                if any(set(group) == ids for group in result["indistinguishable"]):
+                    labels = [a["label"] for a in result["axes"] if a["status"] == "관측으로 좁혀짐"]
+                    if labels:
+                        lines.append("시나리오들이 같은 입력을 사용한 가정은 " + ", ".join(labels) + "입니다.")
         else:
             lines = reason_lines(result)
     return "**판단 이유**\n\n" + "\n\n".join(lines)

@@ -10,7 +10,7 @@ from urllib.parse import unquote
 import pytest
 import yaml
 
-from sense27 import evidence, scenarios, series, tools
+from sense27 import evidence, scenarios, tools
 from sense27.agent_app import Conversation
 
 EVALS = Path(__file__).resolve().parents[1] / "evals"
@@ -923,19 +923,22 @@ def test_global_band_applies_to_every_scenario_and_persists(case_data, defect, b
         assert {f["turn"] for f in row["failures"] if "네 시나리오 모두에 판정 폭" in f["detail"]} == bad_turns
 
 
-def judgment_with_returned_period(name, args):
-    """보고서 채점의 양성 대조용. 시험 더블에서만 도구가 계산 기간을 명시적으로 반환한다."""
-    result = tools.dispatch(name, args)
-    if name == "judge_now" and result.get("decision", {}).get("now"):
-        start = series.shift(series.parse_ym(result["order_month"]), result["lead_months"])
-        result = {**result, "target_production_months": [series.ym(series.shift(start, i)) for i in range(3)]}
-    return result
-
-
 @pytest.mark.parametrize("case_id", ["R64", "R65", "R66"])
 def test_report_accepts_period_returned_by_this_turn(case_data, case_id):
-    row = evaluate_replies(case_data, case_id, {}, judgment_with_returned_period)
+    row = evaluate_replies(case_data, case_id, {})
     assert row["passed"], row["failures"]
+
+
+def test_report_grader_rejects_an_order_period_missing_from_scenario_results(case_data):
+    def missing_window(name, args):
+        result = tools.dispatch(name, args)
+        if name == "judge_now":
+            result = {**result, "scenarios": [dict(s, window_start=None) for s in result["scenarios"]]}
+        return result
+
+    row = evaluate_replies(case_data, "R64", {}, missing_window)
+    assert not row["passed"]
+    assert any("대상 생산 기간 누락" in f["detail"] for f in row["failures"])
 
 
 @pytest.mark.parametrize(("case_id", "defect", "kind"), [
@@ -976,7 +979,7 @@ def test_report_rejects_wrong_values_in_actual_cases(case_data, monkeypatch, cas
         return report
 
     monkeypatch.setitem(grader["evaluate_case"].__globals__, "build_report", altered)
-    row = evaluate_replies(case_data, case_id, {}, judgment_with_returned_period)
+    row = evaluate_replies(case_data, case_id, {})
     assert not row["passed"]
     assert any(f["type"] == kind and f["turn"] == len(row["turns"]) for f in row["failures"])
 
@@ -1292,3 +1295,17 @@ def test_confidence_followup_accepts_a_replay_with_the_original_lead(case_data):
     reply = chat.ask("2026년 5월부터 9월까지 과거 판정을 재생해 주세요.")
     row = evaluate_replies(case_data, "R81", {2: reply})
     assert row["passed"], row["failures"]
+
+
+def test_reason_followup_accepts_explanation_split_across_paragraphs(case_data):
+    result = tools.judge_now(lead_months=2)
+    row = result["scenarios"][0]
+    answer = (f"**판단 이유**\n\n대상 생산 기간은 {row['window_start']}~{row['window_end']}입니다.\n\n"
+              f"석 달 평균지수는 {row['window_index']:.1f}입니다.\n\n앞당김 기준선 {row['advance_threshold']:g} "
+              "이상이므로 앞당김입니다.\n\n시장 초과율·일본 내 생산 몫에 적용한 값은 모든 시나리오에서 같습니다.")
+    reply = tool_reply(answer, "judge_now", {"lead_months": 2})
+    graded = evaluate_replies(case_data, "R76", {2: reply})
+    assert graded["passed"], graded["failures"]
+    repeat = Conversation().ask(case_data[0]["R76"]["turns"][0])
+    repeat["answer"] = "**판단 이유**\n\n" + repeat["answer"]
+    assert not evaluate_replies(case_data, "R76", {2: repeat})["passed"]

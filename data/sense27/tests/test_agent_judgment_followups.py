@@ -230,7 +230,7 @@ def test_claude_error_falls_back_to_local_calculation_without_disclosing_error()
 
 
 @pytest.mark.parametrize("arguments", [{"lead_months": 2}, {}, {"changes": []}])
-def test_online_judge_with_omitted_changes_returns_only_current_decision(arguments):
+def test_online_judge_with_omitted_changes_returns_only_current_decision(single_round_claude, arguments):
     chat = Conversation(provider="anthropic", model="test", client=model_requesting("judge_now", {"lead_months": 2}))
     chat.ask(LEAD)
     chat.client = model_requesting("judge_now", arguments)
@@ -259,7 +259,7 @@ def test_online_forecast_gets_the_same_changes_as_the_judgment(tool):
     ("judge_replay", {"start": "2026-07", "end": "2026-09", "lead_months": 2}),
     ("judge_now", {"lead_months": 2, "changes": [{"param": "band_pct", "op": "set", "value": 10}]}),
 ])
-def test_online_incompatible_or_conflicting_call_records_error_without_a_second_round(name, arguments):
+def test_online_incompatible_or_conflicting_call_records_error_without_a_second_round(single_round_claude, name, arguments):
     chat = Conversation(provider="anthropic", model="test", client=model_requesting("judge_now", {"lead_months": 2}))
     chat.ask(LEAD)
     chat.client = model_requesting(name, arguments)
@@ -269,7 +269,7 @@ def test_online_incompatible_or_conflicting_call_records_error_without_a_second_
     assert "error" in result
 
 
-def test_online_current_judgment_rejects_unrequested_past_month():
+def test_online_current_judgment_rejects_unrequested_past_month(single_round_claude):
     chat = Conversation(provider="anthropic", model="test", client=model_requesting("judge_now", {"as_of": "2026-07"}))
     reply = chat.ask("발주시차 두 달이면 지금 공급 준비를 앞당겨야 하나요?")
     calls = [t for t in reply["trace"] if t["tool"] == "judge_now"]
@@ -279,7 +279,7 @@ def test_online_current_judgment_rejects_unrequested_past_month():
 
 
 @pytest.mark.parametrize("tool", ["run_forecast", "what_if"])
-def test_online_selected_scenario_rejects_other_forecast(tool):
+def test_online_selected_scenario_rejects_other_forecast(single_round_claude, tool):
     chat = Conversation(provider="anthropic", model="test", client=model_requesting("run_forecast", {"scenario_id": "B_fast_from_april"}))
     chat.ask("빠른 반동 시나리오를 보여 주세요.")
     chat.client = model_requesting(tool, {"scenario_id": "A_demand_holds", **({"changes": []} if tool == "what_if" else {})})

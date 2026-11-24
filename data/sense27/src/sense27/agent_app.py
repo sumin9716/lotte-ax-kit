@@ -88,7 +88,8 @@ def _args(**kwargs):
 def _lookup_key(name, args):
     """답변에 포함할 조회를 대조한다. 실행과 도구 기록에는 원래 인자를 쓴다."""
     if name == "search_evidence":
-        return name, ((args.get("query") or "").strip().casefold(), args.get("stance") or None, args.get("kind") or None)
+        return name, ((args.get("query") or "").strip().casefold(), args.get("stance") or None,
+                      args.get("kind") or None, args.get("limit"))
     if name == "get_evidence":
         return name, frozenset(args["ids"])
     if args.get("changes") == []:
@@ -235,8 +236,10 @@ class Conversation:
                     del turn.trace[local_calls:]
                     note = "Claude의 응답 대기 시간이 지나 오프라인 계산 결과를 표시합니다."
                 else:
-                    # 오프라인 답변에 사용하지 않은 부분 결과가 차트나 보고서에 섞이지 않게 한다.
-                    turn.trace[local_calls:] = [t for t in turn.trace[local_calls:] if "error" in t["result"]]
+                    # 실행을 마친 조회 기록은 보존한다. 오프라인 답변의 판단 근거와는 구별한다.
+                    for call in turn.trace[local_calls:]:
+                        if "error" not in call["result"]:
+                            call["trace_only"] = True
                     note = f"Claude에서 유효한 도구 결과를 얻지 못해 오프라인으로 답합니다 ({type(e).__name__})."
             claude = {"round_trips": turn.claude_round_trips, "seconds": monotonic() - started}
             if not needs_tool:
@@ -244,10 +247,10 @@ class Conversation:
         self.last_what_if_args = []
         if valid_inputs:
             working.last_was_judgment = any(t["tool"] == "judge_now" and t["result"].get("decision", {}).get("now")
-                                            for t in turn.trace)
+                                            for t in turn.trace if not t.get("trace_only"))
             self.context = working
             self.last_what_if_args = [copy.deepcopy(t["args"]) for t in turn.trace
-                                      if t["tool"] == "what_if" and "after" in t["result"]]
+                                      if t["tool"] == "what_if" and "after" in t["result"] and not t.get("trace_only")]
         self.history.extend([{"role": "user", "content": q}, {"role": "assistant", "content": answer}])
         self.history = self.history[-12:]
         return {"answer": answer, "trace": turn.trace, "provider": used, "model": response_model,
@@ -296,7 +299,8 @@ class Conversation:
                     if event.get("note"):
                         text += "\n\n" + event["note"]
             return text + turn.citations(e["evidence"] for e in events if e.get("evidence")), False
-        decision_topic = re.search(r"판[정단](?!\s*(?:폭|선))|앞당|유지|축소", q)
+        decision_topic = (re.search(r"판[정단](?!\s*(?:폭|선))|(?:발주|주문|공급\s*준비).{0,14}(?:앞당|유지|축소)", q)
+                          or re.fullmatch(r"(?:왜|어째서)\s*(?:앞당김|유지|축소)(?:인|이|가|는|를|하|해|죠|입|예|에).*", q))
         confidence = bool(decision_topic and re.search(r"믿|신뢰|정확|맞았|검증", q)) or (
             ctx.last_was_judgment and re.fullmatch(r"(?:정확한가요|맞았나요|검증했나요|믿을\s*수\s*있나요)[?.!\s]*", q))
         reason = bool(decision_topic and re.search(r"왜|이유|어째서|근거(?:가|는)?\s*(?:뭐|무엇)", q)) or (
@@ -349,7 +353,7 @@ class Conversation:
         catalog = self.catalog
         year = next(p["default"][:4] for p in catalog["parameters"] if p["param"] == "rebound_start")
         if re.search(r"대당|한\s*대당", q) and re.search(r"몇\s*(?:kg|킬로그램)|(?:kg|중량|사용량).{0,5}얼마", q, re.I) and "ABS" in q.upper():
-            return ("대당 ABS 사용량에는 기본값이 없습니다. 적용할 기종의 중량과 발주시차를 지정하면 톤수를 계산합니다.\n\n"
+            return ("대당 ABS 사용량에는 기본값이 없습니다. 적용할 기종 한 대에 쓰이는 ABS 중량과 발주시차를 지정하면 톤수를 계산합니다.\n\n"
                     + turn.answer("get_evidence", ids=["E-JP-306"])), False
         if (re.search(r"한국|우리나라", q) and re.search(r"대일|일본(?:향|으로|에)", q)
                 and "ABS" in q.upper() and "수출" in q and re.search(r"올해|최근", q)

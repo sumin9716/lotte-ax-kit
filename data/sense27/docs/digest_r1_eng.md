@@ -127,3 +127,49 @@ for name, param in spec.items():
           f"{ql:.2f}→{qh:.2f}", f"{abs(qh-ql):.2f}", al, ah)
 PY
 ```
+
+## 평년 기준선 결정 자료(D-03)
+
+발표 전에는 현행 기준선을 쓴다. 선택할 안은 첫 행의 **2021~2024년 동월 평균**과 마지막 행의 **급증 전 수준 보정**이다. **발주시차 2개월·판정 폭 10%에서는 다섯 안 모두 앞당김**이고, 폭 15%에서는 유지 2건, 앞당김 3건이다. [D-03 결정 기록](DECISIONS.md)
+
+| 동월 기준선 | 급증 전 편향(판매 / 생산) | 누적 판매 초과분(대) | 생산 초과분 ÷ 판매 초과분 | 최근 3개월 판매 초과율 | 1~3월 평균지수 | 판정(폭 10% / 15%) | 2027년 연간 생산지수(A / B / C / D) |
+|---|---:|---:|---:|---:|---:|---|---|
+| 2021~2024년 평균 · 현행 | +12.02% / −1.80% | 1,842,784 | 14.5% | 43.0% | 112.71 | 앞당김 / 유지 | 103.06 / 95.43 / 101.59 / 99.79 |
+| 2022~2024년 평균 | +12.13% / +1.39% | 1,724,433 | 17.5% | 34.8% | 112.97 | 앞당김 / 유지 | 103.06 / 95.51 / 101.57 / 99.82 |
+| 2023~2024년 평균 | +9.56% / +4.22% | 1,486,952 | 28.0% | 30.0% | 118.62 | 앞당김 / 앞당김 | 103.28 / 95.99 / 101.82 / 100.16 |
+| 2024년 동월 실적 | +2.49% / +5.31% | 1,085,250 | 38.8% | 22.2% | 119.79 | 앞당김 / 앞당김 | 103.47 / 97.06 / 102.18 / 100.72 |
+| 현행 평균 × 급증 전 월별 (실적 ÷ 기준선)의 평균, 판매·생산별 | 0.00% / 0.00% | 1,105,103 | 29.1% | 27.6% | 118.67 | 앞당김 / 앞당김 | 103.49 / 97.40 / 102.32 / 100.88 |
+
+편향은 2025년 1~8월의 월별 `실적 ÷ 기준선 − 1` 평균, 누적은 2025년 9월~2026년 9월, 최근은 2026년 7~9월이다. 2027년 1~3월 판정은 각 기준선의 관측 비율을 쓴다. 연간지수는 시나리오 가정을 고정하고 기준선만 바꾼 값이다. A는 수요 유지, B는 4월 반동, C는 여름 뒤 긴 반동, D는 작은 선구매·빠른 반동이다. [편향·초과분·판정 재현](#재현-명령)
+
+- **현행 유지 시 발표 문장** “급증 전부터 제조사 판매가 평년보다 평균 12.02% 높았으므로, 누적 판매 초과분 약 184만 대에는 기존의 수준 차이도 포함될 수 있어요.”
+- **수준 보정의 장단** 급증 전부터 판매와 생산에 각각 있던 기준선 편향을 없앤다. 보정에 쓴 8개월의 편향은 정의상 0%이며, 이 기간이 이후의 정상 수준을 대표하는지는 불확실하다.
+
+수준 보정을 채택하면 **시연 평균지수는 112.7에서 118.7로** 바뀐다. 누적 판매 초과분은 약 184만→111만 대, 생산 몫은 14.5%→29.1%(E-JP-008), 최근 판매 초과율은 43.0%→27.6%(E-JP-009)다. 연간 네 경로는 표의 마지막 열로 갱신한다. 새 관측 비율을 연간 시나리오 가정에도 반영할지는 별도 결정이다.
+
+과거 검증에서 조건부 전망 / 평년의 물량 가중 오차율(WAPE)은 발주 익월 10건에서 8.97% / 9.74%→8.65% / 10.49%(E-JP-221), 같은 10개 실적 기준월에서 1~3개월 뒤를 본 30건에서 7.25% / 7.21%→7.75% / 8.00%(E-JP-222)다. E-JP-005의 2025년 생산 평균 절대 백분율 오차는 5.05%→5.56%이며, 보정안은 평가 연도의 1~8월로 수준을 맞췄다. E-JP-007의 28/60개월은 2021~2025년의 각 연도를 하나씩 뺀 비교여서 기준선만 바꾸면 그대로다.
+
+현행에서 수준 보정으로 바꾸면 전망 계약의 `test_shape` 월 기준선 48개, `test_months_before_april_follow_domestic_share_up` 생산값 12개, `test_excess_is_observed_part_plus_assumed_part` 물량 4개, 판정 계약의 `test_action_follows_three_month_window_and_band` 평균지수 16개가 자동 재계산된다. 교체할 고정 통계 기대값은 0개다. 다섯 안 모두 41/41 통과했다. 보정안의 일반 데이터 검사는 기존 카드·실적 기대값에서 9건이 실패했다. [test_forecast_contract.py](../tests/contract/test_forecast_contract.py) · [test_judge_contract.py](../tests/contract/test_judge_contract.py) · [test_data.py](../tests/test_data.py)
+
+<details><summary>연간지수·과거 오차율 재현 명령 (1697a13, 저장소 루트)</summary>
+
+```bash
+PYTHONPATH=data/sense27/src .venv/bin/python -B - <<'PY'
+from runpy import run_path
+from statistics import mean
+from unittest.mock import patch
+from sense27 import baseline, series, tools
+for start, adjust in [(2021, False), (2022, False), (2023, False), (2024, False), (2021, True)]:
+    base = {k: baseline.monthly(k, tuple(range(start, 2025))) for k in ("sales", "production")}
+    for k, months in base.items():
+        factor = mean(series.meti(k)[2025, m] / months[m] for m in range(1, 9)) if adjust else 1
+        base[k] = {m: v * factor for m, v in months.items()}
+    with patch.object(baseline, "monthly", lambda k="production", *args: base[k]):
+        print(start, adjust, " / ".join(f"{s['year_total_index']:.2f}" for s in tools.compare_scenarios()["scenarios"]))
+        print("E-JP-005/007", baseline.backtest(2025)["same_month_mean"], baseline.noise("production", 1)["over_10pct"])
+        groups = run_path("data/sense27/evals/backtest_prebuy.py")["evaluate"]()["groups"]
+        for g in ("origin+3", "balanced_origin+1..3"):
+            print(g, " / ".join(f"{groups[g]['metrics'][k]['WAPE_pct']:.2f}" for k in ("conditioned", "same_month_mean")))
+PY
+```
+</details>

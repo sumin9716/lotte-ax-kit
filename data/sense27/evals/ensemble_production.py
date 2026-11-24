@@ -11,6 +11,7 @@ from scipy.optimize import linprog
 
 from benchmark_attention import PROJECT, csv_report, load_panel, select_device, series
 from tune_attention import project, summarize
+from sense27 import baseline, scenarios
 
 # Use the raw boosting output. The earlier tree_selected already includes a seasonal component.
 COMPONENTS = ("tree_original", "seasonal_mean", "lstm_compact")
@@ -114,6 +115,10 @@ def main():
     for year in ("2025", "2026"):
         scores[year] = summarize([r for r in test_rows if r["target_month"].startswith(year)], scored_models)
     final = fits[-1]
+    baseline_years = tuple(scenarios.load()["baseline"]["years"])
+    monthly_baseline = baseline.monthly("production", baseline_years)
+    q1_indices = [row["production_units"] / monthly_baseline[month] * 100
+                  for month, row in enumerate(future[:3], start=1)]
     snapshot = {
         "observation_through": final["cutoff"], "issue_month": future[0]["issue_month"],
         "target": "Japan METI item 0113, split indoor units up to 4.0 kW", "unit": "units",
@@ -122,6 +127,13 @@ def main():
         "evaluation_months": len(test_rows), "test_wape_pct": scores["rolling"]["ensemble"]["wape_pct"],
         "seasonal_test_wape_pct": scores["rolling"]["seasonal_mean"]["wape_pct"],
         "months": [{"month": r["target_month"], "production_units": r["production_units"]} for r in future],
+        "test_months_under": scores["rolling"]["ensemble"]["months_under"],
+        "test_bias_pct": round(scores["rolling"]["ensemble"]["bias_pct"], 2),
+        "test_bias_formula": "100 × Σ(예측 − 실적) ÷ Σ실적",
+        "q1_mean_index": round(float(np.mean(q1_indices)), 2),
+        "q1_baseline_years": list(baseline_years),
+        "q1_mean_index_formula": "1~3월 각각의 월별 전망 대수(production_units) ÷ 기준 연도 동월 평균 생산 대수 × 100을 산술평균",
+        "evaluation_vintage": "현재 저장본으로 재생",
     }
     report = {"selection": "Minimum pooled unit-volume WAPE via continuous linear programming. Each model at least 1%.",
               "as_issued_fits": fits, "scores": scores,

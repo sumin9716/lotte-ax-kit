@@ -173,3 +173,615 @@ for start, adjust in [(2021, False), (2022, False), (2023, False), (2024, False)
 PY
 ```
 </details>
+
+## 발표 3장 · 시나리오를 발주 판단에 쓴 이유
+
+**본문 막대그래프.** 일본 내 4.0kW 이하 분리형 실내기 생산량을 대상으로 한다. 주석 문안은 “2025년 9월까지의 실적으로 그해 11월 시점의 전망을 재생해 2026년 1~9월 실적과 비교했습니다. 예측 시점은 한 번이며, 물량가중 절대오차율(WAPE)은 낮을수록 정확합니다.”
+
+| 모형 | 2026년 1~9월 WAPE | 실적보다 낮게 예측한 달 |
+|---|---:|---:|
+| 선구매 시나리오 모형 | 9.06% | 4/9 |
+| 최근 최대 4개년 동월 평균 | 10.64% | 9/9 |
+| 기본 Attention-LSTM | 19.16% | 9/9 |
+| 트리 부스팅 | 19.95% | 9/9 |
+
+**질의응답 참고.** 2024년과 2025년 9월 실적에서 각각 다음 해를 예측한 21개월 비교다. 선구매 시나리오의 관측 재생은 2025년 9월 실적부터 가능하다. 아래 표의 LSTM은 재조정 버전이며, 이 버전을 위와 같은 9개월로 평가하면 17.68%다. [평가 설계와 산출 명령](../README.md#attention-lstm과-트리-부스팅-비교)
+
+| 모형 | 2025년 1월~2026년 9월 WAPE | 실적보다 낮게 예측한 달 |
+|---|---:|---:|
+| 최근 최대 4개년 동월 평균 | 7.58% | 16/21 |
+| 세 모델 혼합 | 13.02% | 20/21 |
+| 재조정 Attention-LSTM | 14.98% | 20/21 |
+| 트리 부스팅 | 16.78% | 20/21 |
+
+최근 동월 평균은 2027년 1~3월 평균지수 99.75를 제시한다. 시나리오로는 조건을 바꾼 발주 결과까지 확인할 수 있다. 발주시차 2개월·판정 폭 10%에서 늘어나는 물량의 일본 내 생산 몫을 14.5%에서 10%로 두면 112.71·앞당김이 108.76·유지가 된다. B의 반동 시작을 4월에서 7월로 늦추면 1~3월 지수는 112.71이고 첫 축소 발주월은 2027년 3월에서 5월로 바뀐다. 선구매 비율을 0으로 두면 B에는 계산 기간 중 축소 발주월이 없다.
+
+## 2019년·2014년 세율 인상 전후
+
+**표 1. 기준선은 직전 한 해의 동월이다.** 2019년 METI에 쓸 수 있는 직전 연도는 2018년뿐이다. 출하도 2019년 사례는 2018년, 2014년 사례는 2013년에 고정했다. +10% 초과월은 인상 연도 1월부터 인상 전월까지 골랐다. 순초과율은 초과분 합계 ÷ 기준 물량 합계다.
+
+| 계열·인상월 | 선구매 후보월 | 순초과분(대) | 순초과율 | 월별 초과율의 단순평균 | 표 2의 부족분 ÷ 순초과분 |
+|---|---|---:|---:|---:|---:|
+| 제조사 판매 · 2019-10 | 직전 3개월 · 7~9월 | −225,862 | −11.24% | −0.57% | 양의 초과분 없음 |
+| 제조사 판매 · 2019-10 | +10% 초과 · 4·9월 | +120,759 | +16.41% | +16.45% | 363.71% |
+| 국내 출하 · 2019-10 | 직전 3개월 · 7~9월 | −220,364 | −7.02% | +6.08% | 양의 초과분 없음 |
+| 국내 출하 · 2019-10 | +10% 초과 · 1·4·5·8·9월 | +664,927 | +20.00% | +20.16% | 36.66% |
+| 국내 출하 · 2014-04 | 직전 3개월 · 1~3월 | +409,844 | +24.98% | +28.90% | 245.11% |
+| 국내 출하 · 2014-04 | +10% 초과 · 1·2월 | +355,825 | +39.82% | +39.74% | 282.32% |
+
+**표 2.** 인상월부터 찾아 기준선을 처음 연속으로 밑돈 기간을 집계했다. 해가 바뀌어도 기준 연도는 같다. 2020년 4월에는 판매와 출하가 기준선을 회복했고 이후에는 코로나 영향도 섞인다. 국내 출하에는 수입품도 포함된다.
+
+| 계열 | 첫 연속 미달 기간 | 개월 | 부족분 합계(대) | 누적 부족분이 표 1의 양의 초과분에 처음 도달한 때 |
+|---|---|---:|---:|---|
+| 제조사 판매 · 2019 | 2019-10~2020-03 | 6 | 439,207 | 2019-12 · 미달 3개월째 |
+| 국내 출하 · 2019 | 2019-10~2020-03 | 6 | 243,786 | 미도달 · 초과분의 36.66% |
+| 국내 출하 · 2014 | 2014-05~12 | 8 | 1,004,562 | 두 정의 모두 2014-07 · 미달 3개월째 |
+
+S2 독립 계산과 2019년 7~9월 판매 순초과분 −225,862대, 이후 6개월의 판매 부족분 439,207대·생산 부족분 274,319대, 부족분의 생산 몫 62.46%가 일치했다. E-JP-220의 10월 판매 −43.4%·생산 +17.6%는 9월 대비 전월비다. [METI 과거 월보](../data/series/jp_ac_production_historical_meti.csv) · [공업회 국내 출하](../data/series/jp_household_ac_shipments_monthly_industry.csv)
+
+**사용 등급은 질의응답이다.** 가격이 정해진 날 바뀐 두 사건에서도 기간 선택에 따라 반납률이 달라진다. 사업자별·구분별로 연간 출하 대수를 가중해 효율을 평가하는 2027년 규제의 반동 비율·기간은 시나리오 가정으로 둔다. [공식 규정 E-JP-100](../data/evidence/japan_rac.jsonl)
+
+저장소 루트의 재현 명령은 `sed -n '/^# S1 표 계산 시작$/,/^# S1 표 계산 끝$/p' data/sense27/docs/digest_r1_eng.md | PYTHONPATH=data/sense27/src .venv/bin/python -B -`이다. [계산 코드](#원자료로-두-자료-재현)
+
+## 2027년 혼합 전망과 네 시나리오의 월별 생산량
+
+2026년 9월 실적 기준 일본 내 4.0kW 이하 분리형 실내기, 단위 대. 혼합은 앱에 발행한 월별 정수값이다. 범위 안팎은 이 값을 네 기본 시나리오의 반올림 전 최저·최고와 비교했으며 표의 경계는 1대로 반올림했다. [혼합 전망 JSON](../data/models/production_ensemble_2027.json) · [네 경로 계산](../src/sense27/forecast.py)
+
+| 생산월 | 혼합 전망 | 시나리오 최저 | 시나리오 최고 | 혼합의 위치 |
+|---|---:|---:|---:|---|
+| 2027-01 | 193,993 | 222,866 | 222,866 | 하한 미만 |
+| 2027-02 | 208,194 | 235,988 | 235,988 | 하한 미만 |
+| 2027-03 | 259,269 | 309,351 | 309,351 | 하한 미만 |
+| 2027-04 | 320,394 | 303,996 | 323,685 | 범위 안 |
+| 2027-05 | 304,380 | 281,403 | 310,425 | 범위 안 |
+| 2027-06 | 332,779 | 326,540 | 370,568 | 범위 안 |
+| 2027-07 | 297,818 | 277,239 | 316,801 | 범위 안 |
+| 2027-08 | 157,335 | 141,618 | 162,996 | 범위 안 |
+| 2027-09 | 174,492 | 139,553 | 157,694 | 상한 초과 |
+| 2027-10 | 175,295 | 164,836 | 178,243 | 범위 안 |
+| 2027-11 | 178,259 | 164,575 | 179,820 | 범위 안 |
+| 2027-12 | 190,119 | 170,437 | 188,953 | 상한 초과 |
+
+연간 혼합은 2,792,327대로 시나리오 범위 2,738,402~2,957,390대 안에 있다. 1~3월 평균지수는 같은 2021~2024년 동월 생산을 100으로 두었을 때 최근 동월 평균 단독 99.75, 혼합 97.31, 선구매 시나리오 112.71이다. 시나리오가 3월까지 공통으로 두는 선구매 가정 때문에 이 세 달의 네 경로가 겹친다.
+
+## 원자료로 두 자료 재현
+
+위 재현 명령은 아래 코드를 실행한다. 세율 사례에는 고정한 한 해의 같은 달을, 2027년 비교에는 저장한 혼합 전망과 `compare_scenarios` 출력을 사용한다.
+
+```python
+# S1 표 계산 시작
+from itertools import takewhile
+from statistics import mean
+import json
+import pandas as pd
+from sense27 import series, tools
+
+root = series.SERIES_DIR
+meti = pd.read_csv(root / "jp_ac_production_historical_meti.csv", dtype={"item_code": str})
+meti = meti.query("item_code == '0113' and unit == '台'").pivot(index="period", columns="measure", values="value")
+ship = pd.read_csv(root / "jp_household_ac_shipments_monthly_industry.csv", index_col="month")["shipments_units"]
+for data, year, event in [(meti["販売数量"], 2019, "2019-10"), (ship, 2019, "2019-10"), (ship, 2014, "2014-04")]:
+    data = data.sort_index()
+    base = pd.Series({m: data[f"{year - 1}-{m[5:]}"] for m in data.index})
+    delta = data - base
+    pre = delta[(delta.index >= f"{year}-01") & (delta.index < event)]
+    after = delta[delta.index >= event]
+    first = after[after < 0].index[0]
+    run = list(takewhile(lambda m: delta[m] < 0, after.loc[first:].index))
+    cumulative = -delta.loc[run].cumsum()
+    deficit = cumulative.iloc[-1]
+    print(data.name, event, run[0], run[-1], len(run), int(deficit))
+    windows = [pre.tail(3), pre[10 * pre > base.loc[pre.index]]]
+    for window in windows:
+        normal = base.loc[window.index]
+        excess = window.sum()
+        reached = cumulative[cumulative >= excess] if excess > 0 else cumulative.iloc[:0]
+        print(list(window.index), int(excess), f"{100 * excess / normal.sum():.2f}%",
+              f"{100 * (window / normal).mean():.2f}%",
+              f"{100 * deficit / excess:.2f}%" if excess > 0 else "양의 초과분 없음",
+              reached.index[0] if len(reached) else "미도달")
+    if data.name == "販売数量":
+        production = meti["生産数量"]
+        missing = sum(production[f"{year - 1}-{m[5:]}"] - production[m] for m in run)
+        print("생산 부족분과 몫", int(missing), f"{100 * missing / deficit:.2f}%")
+        print("10월 판매·생산 전월비", (meti[["販売数量", "生産数量"]].pct_change().loc[event] * 100).round(1).tolist())
+
+snapshot = json.loads((root.parent / "models/production_ensemble_2027.json").read_text())
+paths = tools.compare_scenarios()
+assert paths["months"] == [r["month"] for r in snapshot["months"]]
+for i, row in enumerate(snapshot["months"]):
+    values = [s["production"][i] for s in paths["scenarios"]]
+    low, high, blended = min(values), max(values), row["production_units"]
+    position = "하한 미만" if blended < low else "상한 초과" if blended > high else "범위 안"
+    print(row["month"], f"{blended:,}", f"{low:,.0f}", f"{high:,.0f}", position)
+observed = series.meti("production", as_of=series.parse_ym(snapshot["observation_through"]))
+seasonal_q1 = [mean(observed[k] for k in sorted(k for k in observed if k[1] == m)[-4:]) for m in (1, 2, 3)]
+seasonal_index = mean(100 * value / base for value, base in zip(seasonal_q1, paths["baseline"][:3]))
+print("1~3월 평균지수 · 계절 평균, 혼합, 시나리오", f"{seasonal_index:.2f}", snapshot["q1_mean_index"],
+      f"{mean(paths['scenarios'][0]['index'][:3]):.2f}")
+# S1 표 계산 끝
+```
+
+## 3장 방어 답변
+
+| 멘토 질문 | 30초 안에 말할 답 |
+|---|---|
+| 계절 평균의 오차가 가장 작은데 왜 발주에는 시나리오를 쓰나요? | 21개월 검증에서 계절 평균의 오차는 7.58%로 가장 작았습니다. 그래서 비교 기준으로 씁니다. 이 방법이 보는 2027년 1~3월 생산지수는 99.75입니다. 구매팀은 반동이 늦어지면 언제 준비 물량을 줄일지도 물어요. 빠른 반동의 시작을 4월에서 7월로 늦추면, 발주시차 두 달에서 첫 축소 발주월이 3월에서 5월로 옮겨집니다. |
+| LSTM을 더 조정하면 나아지지 않나요? 무엇을 해 보고 멈췄나요? | 은닉 유닛 수, 학습률, 드롭아웃, 최근 자료에 주는 가중치, 계절 평균과의 혼합 비중을 바꿔 봤습니다. 같은 21개월에서 오차는 16.43%에서 14.98%로 줄었고 계절 평균은 7.58%였습니다. 이미 결과를 본 기간이라 더 조정해도 새 기간의 성능은 알 수 없습니다. 다음 공표 실적으로 확인하겠습니다. |
+| 늘어난 판매 중 일본 내 생산 몫 14.5%는 어디서 왔고, 틀리면 발주도 바뀌나요? | 2025년 9월~2026년 9월 생산이 평년보다 267,240대, 제조사 판매가 1,842,784대 많았습니다. 두 초과분을 나눈 값이 14.5%예요. 평년은 2021~2024년 동월 평균이고, 이 비율이 이어진다고 가정했습니다. 몫을 10%로 낮추면 발주시차 두 달·판정 폭 10%에서 1~3월 지수는 112.71에서 108.76으로, 11월 발주는 앞당김에서 유지로 바뀝니다. |
+| 한 시점에서 아홉 달을 맞춰 보고 모형을 골랐다고 할 수 있나요? | 그 결과만으로 일반적인 정확도 순위는 정할 수 없습니다. 2025년 9월까지의 실적으로 그해 11월에 내다본 2026년 1~9월 오차는 선구매 모형 9.06%, 계절 평균 10.64%였습니다. 시나리오를 발주에 쓰는 이유는 생산 몫과 반동 가정을 바꿨을 때 어떤 발주 판단이 달라지는지 확인할 수 있기 때문입니다. |
+| 모두 7~9월 급증을 낮게 봤는데 2027년 1~3월을 왜 믿나요? | 여름 석 달의 생산 합계를 선구매 모형도 실적보다 11.02% 낮게 봤습니다. 내년 1~3월의 실제 생산은 아직 모릅니다. 평균지수 112.71에는 최근의 판매 초과율과 생산 몫이 이어진다는 조건이 들어 있어요. 네 경로가 이 조건을 공유하므로 지수도 같습니다. 새 생산·판매 실적이 나오면 두 비율과 발주 판정을 다시 계산합니다. |
+
+**답변 수치 재현.** 저장소 루트에서 실행한다. `SENSE27_RESULTS`는 동결된 실험 산출물 폴더다. 메인 작업 폴더에서 실행하면 `outputs/sense27`을 쓰고, S1 작업 폴더에서는 아래 경로를 쓴다. 백분율 오차는 월별 절대오차 합을 실적 합으로 나눈 값이고, 여름의 편향은 부호 있는 오차 합을 실적 합으로 나눈 값이다.
+
+```sh
+sed -n '/^# S1 방어 답변 계산 시작$/,/^# S1 방어 답변 계산 끝$/p' data/sense27/docs/digest_r1_eng.md |
+  SENSE27_RESULTS=../lotte-ax-kit/outputs/sense27 PYTHONPATH=data/sense27/src .venv/bin/python -B -
+```
+
+<details><summary>저장한 실험 결과와 현행 도구를 읽는 계산 코드</summary>
+
+```python
+# S1 방어 답변 계산 시작
+import json
+import os
+from pathlib import Path
+
+import pandas as pd
+from sense27 import tools
+
+results = Path(os.environ.get("SENSE27_RESULTS", "outputs/sense27"))
+bench = pd.read_csv(results / "forecast_benchmark/hindcasts.csv")
+rolling = pd.read_csv(results / "production_ensemble/rolling_backtest.csv")
+future = pd.read_csv(results / "production_ensemble/forecast_2027.csv").set_index("target_month")
+tuning = json.loads((results / "forecast_tuning/tuning.json").read_bytes())
+print("조정 후보와 선택", list(tuning["settings"]), tuning["residual_weights"], tuning["choices"]["lstm"]["model"])
+print("선택에 쓴 실적 마감과 재비교 상태", tuning["selection_target_through"], tuning["secondary_status"])
+
+def scores(rows, names):
+    for name in names:
+        error = rows[name] - rows["actual"]
+        total = rows["actual"].sum()
+        print(len(rows), name, f"WAPE {100 * error.abs().sum() / total:.2f}%",
+              f"편향 {100 * error.sum() / total:+.2f}%", "과소예측", int((error < 0).sum()))
+
+scores(rolling, ["seasonal_mean", "ensemble", "lstm_compact", "tree_original"])
+scores(bench[bench.target_month.isin(rolling.target_month)], ["attention_lstm"])
+nine = bench[bench.observation_origin.eq("2025-09") & bench.target_month.between("2026-01", "2026-09")]
+models = ["existing_prebuy_replay", "seasonal_mean", "attention_lstm", "boosted_tree"]
+scores(nine, models)
+scores(nine[nine.target_month.ge("2026-07")], models)
+
+paths = tools.compare_scenarios()
+normal = pd.Series(paths["baseline"], index=paths["months"])
+q1 = 100 * future.loc["2027-01":"2027-03", "seasonal_mean"] / normal.loc["2027-01":"2027-03"]
+print("계절 평균의 1~3월 평균지수", f"{q1.mean():.2f}")
+excess = tools.observed_signals("2026-09")["excess"]
+print(excess["window"], excess["basis"], excess["production_units"], excess["sales_units"],
+      excess["domestic_share"], excess["sales_excess_rate_last3"])
+for changes in ([], [{"param": "domestic_share_up", "op": "set", "value": 0.10}],
+                [{"param": "rebound_start", "op": "set", "value": "2027-07"}]):
+    rows = tools.judge_now(lead_months=2, as_of="2026-09", changes=changes)["scenarios"]
+    for row in rows:
+        print(changes, row["id"], row["band_pct"], f'{row["window_index"]:.2f}',
+              row["action_now"], row["reduce_order_from"])
+# S1 방어 답변 계산 끝
+```
+
+</details>
+
+## 판정이 바뀌는 조건
+
+2026년 9월 실적으로 본 2026년 11월 발주다. 아래 표는 조건별로 `judge_now`를 한 번씩 호출해 해당 응답에 든 기간·지수·판정을 옮겼다. 평균지수는 대상 석 달의 월별 생산지수를 단순평균한 도구 값이며 표는 소수 둘째 자리, 앱은 첫째 자리로 표시한다. 평년은 2021~2024년 동월 평균이다.
+
+**가. 실제 발주시차에 따라 어느 달의 생산을 준비하는가** (판정 폭 10%)
+
+| 발주시차 | 대상 생산 기간 | 평균지수 | 11월 발주 판정 |
+|---|---|---|---|
+| 0개월 | 2026-11~2027-01 | 111.40 | 네 경로 모두 앞당김 |
+| 1개월 | 2026-12~2027-02 | 111.87 | 네 경로 모두 앞당김 |
+| 2개월 | 2027-01~2027-03 | 112.71 | 네 경로 모두 앞당김 |
+| 3개월 | 2027-02~2027-04 | A·C 108.89 / B 106.86 / D 108.02 | 네 경로 모두 유지 |
+| 4개월 | — | — | `ScenarioError: 'lead_months' 값 4이(가) 허용 범위 0~3 밖입니다` |
+
+**나. 같은 전망에서 구매 담당자가 판정 폭을 바꾸면** (발주시차 2개월, 2027년 1~3월 생산)
+
+| 판정 폭 | 축소 기준선(이하) | 앞당김 기준선(이상) | 평균지수 | 네 경로의 판정 |
+|---|---:|---:|---:|---|
+| 8% | 92 | 108 | 112.71 | 앞당김 |
+| 10% | 90 | 110 | 112.71 | 앞당김 |
+| 12% | 88 | 112 | 112.71 | 앞당김 |
+| 13% | 87 | 113 | 112.71 | 유지 |
+| 15% | 85 | 115 | 112.71 | 유지 |
+
+**다. 관측한 비율이 남은 선구매 기간에 달라진다면** (발주시차 2개월, 판정 폭 10%, 한 번에 한 가정만 변경)
+
+| 늘어난 제조사 판매 중 일본 내 생산 몫 | 평년 대비 제조사 판매 초과율 | 2027년 1~3월 평균지수 | 네 경로의 판정 |
+|---|---|---:|---|
+| 14.5% (관측) | 43% (관측) | 112.71 | 앞당김 |
+| 12% | 43% | 110.51 | 앞당김 |
+| 10% | 43% | 108.76 | 유지 |
+| 8% | 43% | 107.01 | 유지 |
+| 14.5% | 30% | 108.86 | 유지 |
+| 14.5% | 20% | 105.91 | 유지 |
+
+**라. 어느 발주월부터 줄이는가** (발주시차 2개월, 판정 폭 10%, 관측 비율 적용)
+
+| 시나리오 | 첫 축소 발주월 | 검사한 마지막 발주월 |
+|---|---|---|
+| A 수요 유지 (반동 없음) | 검사 기간 중 없음 | 2027-11 |
+| B 4월부터 빠른 반동 | 2027-03 | 2027-11 |
+| C 여름 뒤 긴 반동 | 검사 기간 중 없음 | 2027-11 |
+| D 작은 선구매, 빠른 반동 | 검사 기간 중 없음 | 2027-11 |
+
+**발표자 문안.** “두 달 시차로 보는 내년 1~3월 지수는 112.71입니다. 폭 10%의 기준선 110을 넘어 앞당기지만, 폭을 13%로 넓히거나 실제 시차가 석 달이면 네 경로 모두 유지입니다. 늘어난 판매 중 일본 내 생산 몫 14.5%는 2025년 9월부터 2026년 9월까지, 판매 초과율 43%는 최근 석 달의 실적으로 좁혔습니다. 두 달 시차·폭 10%에서도 생산 몫을 10%로 낮추거나 판매 초과율을 30%로 낮추면 유지입니다. 구매 담당자는 실제 발주시차를 입력하고 재고비·결품비로 폭을 정합니다. 앞으로 두 관측 비율이 이어지는지, 반동이 언제 시작되는지는 새 실적으로 확인합니다.”
+
+**재현 명령** (저장소 루트). 첫 명령은 네 표에 사용한 도구 응답을, 둘째는 전망 경로에서 독립 계산한 D-11 대조 결과를 출력한다.
+
+```sh
+sed -n '/^# S1 조건표 시작$/,/^# S1 조건표 끝$/p' data/sense27/docs/digest_r1_eng.md |
+  PYTHONPATH=data/sense27/src .venv/bin/python -B -
+sed -n '/^# S1 D11 대조 시작$/,/^# S1 D11 대조 끝$/p' data/sense27/docs/digest_r1_eng.md |
+  PYTHONPATH=data/sense27/src .venv/bin/python -B -
+```
+
+<details><summary>표에 사용한 도구 호출과 표시 자릿수</summary>
+
+```python
+# S1 조건표 시작
+from sense27 import tools
+
+def query(lead=2, band=10, **assumptions):
+    changes = [{"param": key, "op": "set", "value": val}
+               for key, val in {"band_pct": band, **assumptions}.items()]
+    return tools.dispatch("judge_now", dict(as_of="2026-09", lead_months=lead, changes=changes))
+
+def show(label, result, keys):
+    if "error" in result:
+        print(label, result["error"])
+        return
+    print(label, result["order_month"], result["decision"]["now"])
+    for row in result["scenarios"]:
+        print(row["id"], *(f"{row[k]:.2f}" if k == "window_index" else row[k] for k in keys))
+
+window = ("window_start", "window_end", "window_index", "action_now")
+for lead in (0, 1, 2, 3, 4):
+    show(f"시차 {lead}", query(lead=lead), window)
+for band in (8, 10, 12, 13, 15):
+    show(f"폭 {band}", query(band=band), ("reduce_threshold", "advance_threshold", "window_index", "action_now"))
+for change in ({}, {"domestic_share_up": 0.12}, {"domestic_share_up": 0.10},
+               {"domestic_share_up": 0.08}, {"remaining_excess_rate": 0.30}, {"remaining_excess_rate": 0.20}):
+    result = query(**change)
+    if not change:
+        obs = result["observed"]["excess"]
+        print("관측 생산 몫·판매 초과율", obs["domestic_share"], obs["sales_excess_rate_last3"])
+    show(change, result, window)
+show("축소 검사", query(), ("reduce_order_from", "reduce_checked_until", "path_end"))
+# S1 조건표 끝
+```
+
+</details>
+
+<details><summary>D-11 독립 대조 방법과 실행 코드</summary>
+
+재생 가능한 2024년 3월~2026년 9월의 31개 실적월과 `as_of`를 생략한 최신 호출을 대조했다. 2,304개 조합 중 4개월 시차 384건은 명세대로 거절됐다. 나머지 1,920건의 네 경로 7,680행(수치 2,688행, 세 필드 모두 `None` 4,992행)에서 불일치는 0건이었다. 별도로 경로 끝 28행, 선구매 시작 전 두 비율을 모두 지정한 4행도 대조했다. 수입 3개월 신호가 쌓이기 전인 최초 38개 실적월에는 재생 시작월을 안내하는 오류가 나왔다.
+
+기대 구간은 생산 실적월에 공표 시차와 발주시차를 더하고 달력상 연속된 석 달을 직접 골랐다. 두 관측 비율은 원자료로 다시 구해 허용 범위를 적용했다. 기대 지수는 그 조건의 `forecast.path`에서 대상 석 달의 지수를 찾아 단순평균했다. 실제값은 `judge_now`의 각 행에 있는 `window_start`, `window_end`, `window_index`를 읽었다. 인덱스 허용 절대오차는 1e-12다.
+
+`judge_now`는 호출 하나의 `changes`를 네 경로에 공통 적용한다. B 전용 변경은 메모리에서 시나리오 설정 사본의 B 반동 시작을 7월, 반납 기간을 18개월로 바꿔 검사한다. 실제 자료에서는 생산 경로가 충분히 길므로, 경로 끝 검사는 메모리에서 계산 종료월만 앞당겨 대상 석 달이 정확히 남는 경우와 모자란 경우를 비교한다.
+
+```python
+# S1 D11 대조 시작
+from collections import Counter
+from contextlib import nullcontext
+from copy import deepcopy
+from math import isclose
+from statistics import fmean
+from unittest.mock import patch
+from sense27 import baseline, forecast, scenarios, series, tools
+
+doc = scenarios.load()
+ids = [s["id"] for s in doc["scenarios"]]
+prod, sales = series.meti("production"), series.meti("sales")
+months = sorted(prod.keys() & sales.keys())
+first_replay = sorted(series.imports("World"))[2]
+dates = [m for m in months if m >= first_replay]
+start = series.parse_ym(doc["window"]["prebuy_start"])
+normal_p, normal_s = baseline.monthly("production"), baseline.monthly("sales")
+lag = series.PUBLICATION_LAG["production"]
+counts = Counter()
+lead_error = "ScenarioError: 'lead_months' 값 4이(가) 허용 범위 0~3 밖입니다"
+fields = ("window_start", "window_end", "window_index")
+
+def edit(param, value):
+    return {"param": param, "op": "set", "value": value}
+
+def observed_conditions(cut):
+    history = [m for m in months if start <= m <= cut]
+    if not history:
+        return None
+    excess_sales = sum(sales[m] - normal_s[m[1]] for m in history)
+    if excess_sales <= 0:
+        return None
+    share = sum(prod[m] - normal_p[m[1]] for m in history) / excess_sales
+    rate = fmean(sales[m] / normal_s[m[1]] - 1 for m in history[-3:])
+    edits = []
+    for name, value in (("domestic_share_up", share), ("remaining_excess_rate", rate)):
+        low, high = doc["parameters"][name]["range"]
+        edits.append(edit(name, min(high, max(low, round(value, 3)))))
+    return edits
+
+def expected(path, order, lead):
+    if path is not None and lead is not None:
+        dates = [series.ym(series.shift(order, lead + i)) for i in range(3)]
+        index = dict(zip(path["months"], path["index"], strict=True))
+        if all(m in index for m in dates):
+            return dates[0], dates[-1], fmean(index[m] for m in dates)
+    return None, None, None
+
+def check(row, wanted, case):
+    actual = tuple(row[k] for k in fields)
+    equal = actual == wanted if wanted[2] is None else (
+        actual[:2] == wanted[:2] and actual[2] is not None
+        and isclose(actual[2], wanted[2], abs_tol=1e-12, rel_tol=0))
+    assert equal, (case, row["id"], actual, wanted)
+
+for m in months:
+    if m < first_replay:
+        err = tools.dispatch("judge_now", {"as_of": series.ym(m), "lead_months": 2})
+        assert "첫 실적월은 " + series.ym(first_replay) in err["error"], (m, err)
+        counts["재생 전 실적월 거절"] += 1
+
+# judge_now의 changes는 전 경로 공통이다. B 전용 변경은 시나리오 설정 사본에만 넣는다.
+late = [edit("rebound_start", "2027-07"), edit("payback_months", 18)]
+b_id = "B_fast_from_april"
+b_doc = deepcopy(doc)
+next(s for s in b_doc["scenarios"] if s["id"] == b_id)["params"].update({c["param"]: c["value"] for c in late})
+profiles = [("기본", []), ("생산 몫", [edit("domestic_share_up", 0.10)]),
+            ("초과율", [edit("remaining_excess_rate", 0.30)]), ("B 전용", [])]
+for as_of in [series.ym(m) for m in dates] + [None]:
+    cut = months[-1] if as_of is None else series.parse_ym(as_of)
+    order = series.shift(cut, lag)
+    obs = observed_conditions(cut)
+    for name, common in profiles:
+        paths = {sid: None if obs is None else forecast.path(
+            sid, obs + common + (late if name == "B 전용" and sid == b_id else []), as_of)
+            for sid in ids}
+        with patch.object(scenarios, "load", return_value=b_doc) if name == "B 전용" else nullcontext():
+            for band in (8, 10, 15):
+                for lead in (None, 0, 1, 2, 3, 4):
+                    case = (as_of, name, band, lead)
+                    counts["격자 호출"] += 1
+                    changes = common + [edit("band_pct", band)]
+                    if lead == 4:
+                        r = tools.dispatch("judge_now", dict(as_of=as_of, lead_months=lead, changes=changes))
+                        assert r["error"] == lead_error, (case, r)
+                        counts["4개월 거절"] += 1
+                        continue
+                    result = tools.judge_now(lead, as_of, changes)
+                    assert result["order_month"] == series.ym(order), case
+                    assert [r["id"] for r in result["scenarios"]] == ids, case
+                    for row in result["scenarios"]:
+                        want = expected(paths[row["id"]], order, lead)
+                        check(row, want, case)
+                        counts["격자 None행" if want[2] is None else "격자 수치행"] += 1
+
+# 실제 입력 범위에서 닿지 않는 경로 끝은 계산 종료월만 메모리에서 옮겨 재현한다.
+cut = dates[-1]
+lead = 2
+order = series.shift(cut, lag)
+first_target = series.shift(order, lead)
+for remaining in (-3, -2, -1, 0, 1, 2, 3):
+    end = series.ym(series.shift(first_target, remaining - 1))
+    short = deepcopy(doc)
+    short["target"]["compute_until"] = end
+    with patch.object(scenarios, "load", return_value=short):
+        result = tools.judge_now(lead, series.ym(cut))
+        for row in result["scenarios"]:
+            path = forecast.path(row["id"], observed_conditions(cut), series.ym(cut))
+            want = expected(path, order, lead)
+            assert (want[2] is None) == (remaining < 3)
+            check(row, want, ("경로 끝", end))
+            counts["끝경계 None행" if remaining < 3 else "끝경계 수치행"] += 1
+
+# 누락된 두 비율을 전부 사용자가 지정하면 독립 계산이 가능한지도 확인한다.
+prior = series.shift(start, -1)
+order = series.shift(prior, lag)
+fixed = [edit("domestic_share_up", 0.10), edit("remaining_excess_rate", 0.30)]
+result = tools.judge_now(2, series.ym(prior), fixed)
+for row in result["scenarios"]:
+    path = forecast.path(row["id"], fixed, series.ym(prior))
+    check(row, expected(path, order, 2), ("관측 전 두 값 지정", prior))
+    counts["관측 전 두 값 지정 수치행"] += 1
+print(series.ym(dates[0]), series.ym(dates[-1]), len(dates), dict(counts))
+# S1 D11 대조 끝
+```
+
+</details>
+
+## 부록 슬라이드 내용(B1~B5)
+
+제목·굵은 한 문장·표·하단 한 줄을 화면에 싣는다. ‘20초 노트’와 출처·재현 명령은 각 장의 발표자 노트에 둔다. 명령은 저장소 루트 기준이며 공통 실행 함수는 이 절 끝에 있다.
+
+### B1. 왜 같은 11월 발주가 ‘앞당김’에서 ‘유지’로 바뀌나요?
+
+**시차·시장 가정이 달라지면 생산지수가 바뀌고, 판정 폭을 넓히면 앞당김 기준선이 올라갑니다.**
+
+| 2026년 11월 발주 · 한 번에 한 조건만 변경 | 대상 석 달 평균지수 | 앞당김 기준선 | 판정 |
+|---|---|---:|---|
+| 기준 · 시차 2개월, 폭 10% | 112.71 | 110 | 앞당김 |
+| 발주시차 2 → 3개월 | A·C 108.89 / B 106.86 / D 108.02 | 110 | 모두 유지 |
+| 판정 폭 10 → 13% | 112.71 | 113 | 유지 |
+| 늘어난 판매 중 일본 내 생산 몫 14.5 → 10% | 108.76 | 110 | 유지 |
+| 제조사 판매 초과율 43 → 30% | 108.86 | 110 | 유지 |
+
+**하단** · 생산 몫과 판매 초과율은 실적으로 좁히고, 구매 담당자는 실제 시차를 입력하고 판정 폭을 정합니다.
+
+**20초 노트** · “두 달 시차에서는 112.71이 기준선 110을 넘습니다. 폭만 13%로 넓히면 같은 지수로 유지입니다. 생산 몫을 10%로 낮추면 이번에는 지수가 108.76으로 내려가 유지입니다.”
+
+**출처·재현** · [판정이 바뀌는 조건](#판정이-바뀌는-조건), `judge_now` · `s1_block '조건표'`
+
+### B2. 첫 축소 발주월과 반동을 확인할 달은 어떻게 다른가요?
+
+**두 달 먼저 발주하면 빠른 반동 경로에서만 2027년 3월부터 줄이고, 실제 반동 여부는 6월에 처음 점검합니다.**
+
+| 시나리오 또는 확인할 실적 | 첫 축소 발주월 / 실적 확인월 |
+|---|---|
+| B · 4월부터 빠른 반동 | 2027년 3월 발주부터 축소 |
+| A 수요 유지 · C 여름 뒤 긴 반동 · D 작은 선구매·빠른 반동 | 2027년 11월 발주까지 축소 없음 |
+| 반동 가정과 처음 대조할 4월 생산 | 2027년 6월 공표 |
+| A·B 생산지수가 처음 10포인트 넘게 벌어지는 6월 생산 | 2027년 8월 공표 |
+
+**하단** · 발주시차 2개월·판정 폭 10%. 축소는 대상 석 달 평균지수가 90 이하일 때입니다.
+
+**20초 노트** · “빠른 반동을 가정하면 3월 주문부터 줄입니다. 그때는 아직 4월 생산을 모릅니다. 6월에 4월 실적으로 가정을 처음 점검하고, 8월에는 두 경로가 10포인트 넘게 벌어지는 6월의 생산을 확인합니다.”
+
+**출처·재현** · [판정 명세 4절](03_아키텍처.md), `reduce_order_from`·`reduce_checked_until`·`axes`·`distinguishable_from` · `PYTHONPATH=data/sense27/src .venv/bin/python -B -m sense27.cli tool judge_now '{"as_of":"2026-09","lead_months":2}'`
+
+### B3. 과거 발주 판정이 얼마나 맞았는지 어떻게 확인했나요?
+
+**15% 규칙은 일곱 번 모두 ‘유지’여서 여섯 번 일치했고, 10%·15% 규칙 모두 한 번의 급증을 놓쳤습니다.**
+
+| 과거 재생 항목 | 결과 |
+|---|---|
+| 발주 다음 달 생산 · 10건 | 물량가중 절대오차율(WAPE) · 조건부 8.97% / 평년 9.74% |
+| 같은 실적 기준월에서 1~3개월 뒤 생산 · 30건 | WAPE · 조건부 7.25% / 평년 7.21% |
+| 발주시차 2개월 · 사후 판정과 일치 | 폭 10% 5/7회 · 폭 15% 6/7회 · 매번 유지 6/7회 |
+| 놓친 2026년 7~9월 평균 생산지수 | 예상 109.04 → 실제 130.20 · 차이 21.16포인트 |
+| 차이의 산술 분해 | 판매 초과율 상승 13.98포인트 · 일본 내 생산 몫 상승 7.19포인트 |
+
+**하단** · 저장본으로 재생한 30건에는 목표월이 겹칩니다. 두 기여값은 각각 반올림했습니다.
+
+**20초 노트** · “발주 다음 달에는 조건부 전망이, 세 달을 모으면 평년이 더 정확했습니다. 15% 규칙은 매번 유지였고 여름 급증은 놓쳤습니다. 예상과 실적의 차이를 나눠 보니 판매 초과율의 기여가 더 컸습니다.”
+
+**출처·재현** · [조건부 전망 재생](../evals/backtest_prebuy.py), [D-02 결정 기록](DECISIONS.md), [S2의 오차 분해와 판정 재생](digest_r2_judge.md#놓친-급증의-원인과-대안-규칙2026-11-24) · `.venv/bin/python -B data/sense27/evals/backtest_prebuy.py`와 `s2_replay`
+
+### B4. 왜 학습 모델을 더 조정하지 않았나요?
+
+**조정 후에도 LSTM의 21개월 오차는 계절 평균보다 7.40%포인트 컸고, 추가 개선은 새 실적으로 확인해야 합니다.**
+
+| 생산량 물량가중 절대오차율(WAPE) | 2025.01~2026.09 · 21개월 | 2026.01~09 · 9개월 |
+|---|---:|---:|
+| LSTM 조정 전 | 16.43% | 19.16% |
+| LSTM 조정 후 | 14.98% | 17.68% |
+| 최근 최대 4개년 동월 평균 | 7.58% | 10.64% |
+| 선구매 시나리오 | 비교 가능한 9개월만 재생 | 9.06% |
+
+**하단** · 21개월은 이미 본 검증 구간이고, 그중 9개월은 2025년 9월 실적으로 11월에 전망한 한 번의 비교입니다.
+
+**20초 노트** · “LSTM의 크기와 학습률, 최근 자료의 가중치를 바꿔 오차를 16.43%에서 14.98%로 줄였습니다. 계절 평균은 7.58%였습니다. 아홉 달 비교는 예측 시점이 한 번이어서, 추가 조정이 통할지는 새 실적으로 확인하겠습니다.”
+
+**출처·재현** · [학습·재조정 범위와 저장 결과](../README.md#attention-lstm과-트리-부스팅-비교), `forecast_tuning/secondary_forecasts.csv` · `SENSE27_RESULTS=../lotte-ax-kit/outputs/sense27 s1_block '부록 학습 비교'` (메인 폴더에서는 `SENSE27_RESULTS=outputs/sense27`)
+
+### B5. 2019년 세율 인상 전후 판매와 생산은 어떻게 달라졌나요?
+
+**2019년에는 인상 직전 석 달의 제조사 판매도 전년보다 적었고, 이어진 여섯 달의 생산 부족분은 판매 부족분의 62.46%였습니다.**
+
+| 일본 계열 · 직전 연도 동월 대비 | 인상 직전 3개월 순증감 | 인상 뒤 처음 연속 미달한 기간과 부족분 |
+|---|---:|---|
+| 2019년 10월 인상 · 4.0kW 이하 실내기 생산·판매 | 판매 −225,862대 | 2019.10~2020.03 · 판매 439,207대, 생산 274,319대 부족 |
+| 2019년 10월 인상 · 가정용 에어컨 국내 출하 | −220,364대 | 2019.10~2020.03 · 243,786대 부족 |
+| 2014년 4월 인상 · 가정용 에어컨 국내 출하 | +409,844대 | 2014.05~12 · 1,004,562대 부족 |
+
+**하단** · 질의응답 참고용. 세율 인상은 구매 가격을 바꾸고, 효율 기준은 사업자의 출하 제품을 구분별 평균으로 평가합니다.
+
+**20초 노트** · “국내 출하를 보면 2014년에는 인상 직전 석 달 물량이 늘었고 2019년에는 줄었습니다. 2019년 인상 뒤 소형 실내기 생산 부족분은 판매 부족분의 62.46%였습니다. 세율 인상 사례만으로 2027년 반동의 크기나 시점을 정하기는 어렵습니다.”
+
+**출처·재현** · [일본 경제산업성 소형 실내기 생산·판매](../data/series/jp_ac_production_historical_meti.csv), [일본전기공업회 가정용 에어컨 국내 출하](../data/series/jp_household_ac_shipments_monthly_industry.csv), [2019·2014년 기간과 집계 정의](#2019년2014년-세율-인상-전후) · `s1_block '표 계산'`
+
+<details><summary>발표자용 재현 명령 준비 (저장소 루트)</summary>
+
+```sh
+s1_block() {
+  sed -n "/^# S1 $1 시작$/,/^# S1 $1 끝$/p" data/sense27/docs/digest_r1_eng.md |
+    PYTHONPATH=data/sense27/src .venv/bin/python -B -
+}
+s2_replay() {
+  {
+    awk '/^<summary>저장소 루트에서 오차 분해와 재생 표 재현/ {section=1}
+         section && /^from collections import defaultdict/ {python=1}
+         python && /^PY$/ {exit} python {print}' data/sense27/docs/digest_r2_judge.md
+    cat <<'PY'
+for width in (10, 15):
+    base = records["기본", width]
+    holds = sum(prediction == "유지" for prediction, truth, index in base)
+    always_hold = sum(truth == "유지" for prediction, truth, index in base)
+    print(f"폭 {width}% · 유지 판정 {holds}/{len(base)} · 매번 유지 일치 {always_hold}/{len(base)}")
+PY
+  } | PYTHONPATH=data/sense27/src .venv/bin/python -B -
+}
+```
+
+B4는 조정 실험에 저장된 목표월별 예측과 실적으로 계산한다. 해당 기간의 선구매 예측이 전부 갖춰진 경우에만 그 모형의 WAPE를 표시한다.
+
+```python
+# S1 부록 학습 비교 시작
+import os
+from pathlib import Path
+import pandas as pd
+
+root = Path(os.environ.get("SENSE27_RESULTS", "outputs/sense27"))
+records = pd.read_csv(root / "forecast_tuning/secondary_forecasts.csv")
+for first in ("2025-01", "2026-01"):
+    rows = records[records.target_month.between(first, "2026-09")]
+    scores = {}
+    for name in ("lstm_original", "lstm_selected", "seasonal_mean", "existing_prebuy_replay"):
+        if rows[name].notna().all():
+            scores[name] = 100 * (rows[name] - rows.actual).abs().sum() / rows.actual.sum()
+    print(first, len(rows), {name: f"{score:.2f}%" for name, score in scores.items()})
+    print("조정 LSTM과 계절 평균 WAPE 차이(%p)", f'{scores["lstm_selected"] - scores["seasonal_mean"]:.2f}')
+# S1 부록 학습 비교 끝
+```
+
+</details>
+
+## 판단 이유 독립 검토
+
+검토 기준은 S1 작업 폴더의 `08c18bf`다. 문장 함수 구현을 열기 전에 판정 명세와 도구 출력으로 다음 다섯 설명을 기대값으로 적었다.
+
+| 입력 | 미리 정한 기대 설명 |
+|---|---|
+| 시연 ① · 2026-09 실적, 시차 2개월·폭 10% | 2026-11 발주가 2027-01~03 생산에 대응한다. 네 경로의 112.7이 110 이상이므로 앞당긴다. 2027-06에는 4월 실적으로 반동 가정을 처음 점검하고, 2027-08에는 경로 간격이 10포인트를 처음 넘는 6월 실적을 확인한다. |
+| 시연 ② · 폭만 15% | 같은 112.7이 85와 115 사이여서 유지한다. 계산한 생산 경로에서는 어느 쌍의 월별 간격도 15포인트를 넘지 않는다. 4월 실적 공개 일정은 같다. |
+| 시차 3개월·폭 8% | 2027-02~04 생산을 보므로 반동 첫 달이 포함된다. A·C 108.9와 D 108.0은 기준선 108 이상으로 앞당김, B 106.9는 유지다. 현재 관측값을 공유해도 미래의 행동은 갈린다. |
+| 2025-08 실적·시차 2개월 | 선구매 구간이 시작되기 전이어서 생산 몫과 판매 초과율 관측이 없다. 판정을 보류하고 빠진 조건을 설명한다. |
+| 축소를 내는 공통 가정 · 시차 3개월·폭 5% | 남은 판매 초과율 0, 선구매 비율 1, 반동 시작 2027-04, 반납 6개월, 줄 때 일본 내 생산 몫 0.5를 적용한다. 2027-02~04 지수 89.1은 축소선 95 이하이므로 네 경로 모두 축소다. 이 결론은 사용자 가정에 달려 있다. |
+
+| 경우 | 실제 판단 이유와 독립 대조 결과 |
+|---|---|
+| 시연 ① | 일치. 2027-01~03 평균 112.7, 기준선 110, 네 경로 모두 앞당김. B의 첫 축소 발주는 2027-03이고 나머지 세 경로는 2027-11 발주까지 축소가 없다. |
+| 시연 ② | 일치. 같은 112.7이 85와 115 사이여서 유지다. 네 경로 모두 2027-11 발주까지 축소가 없다. |
+| 시차 3개월·폭 8% | 일치. A·C 108.9와 D 108.02는 앞당김, B 106.9는 유지다. D는 한 자리로 반올림하면 기대표의 108.0이 된다. 실제 문장은 둘째 자리까지 보여 원값이 108을 웃돈다는 점을 보존한다. |
+| 2025-08 | 일치. 평균지수와 행동을 제시하지 않고 보류한다. 다음 판정에 필요한 시장 초과율과 일본 내 생산 몫을 모두 명시한다. |
+| 축소 가정 | 판정·발주월 일치. 네 경로 모두 89.1이 95 이하라 2026-11 발주부터 축소다. 판단 이유에는 적용값과 관측 기준값이 다르다고 나온다. 어떤 사용자 가정이 결론을 바꿨는지는 아래 대화에서 따로 점검했다. |
+
+**숫자와 연월.** 2025-08~2026-09의 기준월 14개 × 시차 5가지(미입력·0·1·2·3개월) × 폭 4가지(5·8·10·15%) × 가정 3가지(기본, 생산 몫 0.10과 판매 초과율 0.30, 위 축소 가정)를 대조했다. 총 840건 중 보류 200, 앞당김 132, 유지 504, 갈림 1, 축소 3이었다. 문장에 표시된 숫자·연월을 판정 결과 필드와 맞춰 보고, 생산·판매 원자료에서 관측값을 다시 구해 `forecast.path`의 석 달 평균, 첫 축소 발주월, 경로 차이가 폭을 처음 넘는 달을 각각 계산했다. 계산 가능한 시나리오 행 2,560개와 경로 쌍 3,840개의 대조에서 불일치는 0건이었다.
+
+**6월과 8월에 확인할 수 있는 것.** 현재 네 경로는 판매 초과율 43.0%와 늘 때 일본 내 생산 몫 14.5%를 함께 적용한다. 이 두 관측값만으로 어느 반동 가정이 맞는지는 가려지지 않는다. 기본 경로가 처음 벌어지는 2027-04 생산은 공표 시차 두 달을 적용하면 2027-06에 처음 대조할 수 있다. 경로 간 전망지수 차이가 기본 폭 10포인트를 처음 넘는 생산월은 2027-06이다. A–B와 B–C가 각각 11.88포인트 벌어지며 그 달의 실적은 2027-08에 확인할 수 있다. 2026-10~2028-03 생산 경로 전체에서 가장 큰 차이도 13.12포인트여서 폭 15%를 넘는 쌍은 없다. 네 경로의 반동 시작 가정을 모두 7월로 늦추면 경로가 처음 벌어지는 달은 7월이고 10포인트를 넘는 첫 실적의 공표월도 9월로 이동한다. 이때도 도구의 6월은 4월 실적으로 가정 점검을 시작할 수 있는 달이다. 반동을 확인했다는 뜻으로 읽으면 안 된다.
+
+**사용자 가정이 결론을 바꿀 때.** 시차 3개월·폭 8%에서 기본값은 갈림이다. 같은 대화에서 선구매 비율을 0%로 두면 B도 106.9에서 108.9로 올라 네 경로 모두 앞당김이 된다. ‘왜 앞당김인가요?’에 대한 전체 답변에는 변경한 가정이 표시된다. ‘판단 이유’ 문단만 읽으면 두 관측값이 같다는 설명만으로는 B가 바뀐 이유를 알기 어렵다. 사용자 변경이 결과에 표시된 경우 “사용자가 정한 선구매 비율을 적용한 조건부 판정입니다”를 덧붙이는 것이 좋다. `decision.basis`가 이미 변경된 가정의 이름을 반환한다.
+
+검토 시점의 `tests/test_judgment_reason.py`는 13개 모두 통과했다. 같은 HEAD에서 `make sense-check`는 일반 테스트 647개 통과·17개 실패, 계약 테스트 41개 제외였다. 실패는 모의 Claude 대화·도구 호출 및 보고서 적용 조건 검사에서 발생했다.
+
+재현은 저장소 루트에서 실행한다. 첫 명령은 사용자 가정 변경 전후와 이유를 한 대화에서 보여 준다. 아래 계산은 생산월과 최대 경로 간격을 직접 출력한다.
+
+```bash
+PYTHONPATH=data/sense27/src .venv/bin/python -B -m sense27.cli chat \
+  '발주시차 3개월, 판정 폭 8%로 지금 발주는?' \
+  '선구매 비율을 0%로 바꾸면 지금 발주는?' '왜 앞당김인가요?'
+(cd data/sense27 && ../../.venv/bin/python -B -m pytest -q tests/test_judgment_reason.py)
+PYTHONPATH=data/sense27/src .venv/bin/python -B - <<'PY'
+from itertools import combinations
+from sense27 import forecast, scenarios
+
+for changes in ([], [dict(param="rebound_start", op="set", value="2027-07")]):
+    paths = [forecast.path(s["id"], changes, as_of="2026-09") for s in scenarios.load()["scenarios"]]
+    gaps = []
+    for i, month in enumerate(paths[0]["months"]):
+        gap = max(abs(a["index"][i] - b["index"][i]) for a, b in combinations(paths, 2))
+        gaps.append((gap, month))
+    print("최대 격차와 생산월", max(gaps))
+    for width in (0, 8, 10, 15):
+        print(width, next(((m, v) for v, m in gaps if v > width), None))
+PY
+```

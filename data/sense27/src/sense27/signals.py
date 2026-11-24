@@ -1,7 +1,7 @@
 """관측 신호 요약: 최근 실적이 평년에 비해 어디에 있는가. 통계에서 계산되는 사실만 담는다.
 
 ② 판단(judge.py)은 이 결과를 시나리오와 대조한다. 여기에는 시나리오 가정이 들어가지 않는다.
-as_of를 주면 그 달까지의 자료만 써서 과거 시점을 재생할 수 있다.
+as_of는 실적 귀속월이다. 재생은 저장본에서 그 달까지의 실적을 잘라 쓰며 당시 공표본의 개정 이력은 없다.
 """
 from __future__ import annotations
 
@@ -26,11 +26,14 @@ def _window3(last: tuple[int, int]) -> list[tuple[int, int]]:
 
 def _level(measure: str, as_of) -> dict:
     data = series.meti(measure, as_of=as_of)
-    base = baseline.monthly(measure)
-    win = _window3(max(data))
+    last = max(data)
+    base_years = tuple(y for y in baseline.BASE_YEARS if (y, 12) <= last)
+    noise_years = tuple(y for y in baseline.NOISE_YEARS if (y, 12) <= last)
+    base = baseline.monthly(measure, base_years)
+    win = _window3(last)
     total, base_total = sum(data[k] for k in win), sum(base[k[1]] for k in win)
     prev = [shift(k, -12) for k in win]
-    nz = baseline.noise(measure, 3)
+    nz = baseline.noise(measure, 3, noise_years)
     index = round(total / base_total * 100, 1)
     return {"months": [ym(k) for k in win], "sum": total, "baseline_sum": round(base_total, 1), "index": index,
             "yoy_pct": round(total / sum(data[k] for k in prev) * 100 - 100, 1),
@@ -41,10 +44,10 @@ def _level(measure: str, as_of) -> dict:
 
 def _excess(as_of) -> dict:
     prod, sales = series.meti("production", as_of=as_of), series.meti("sales", as_of=as_of)
-    bp, bs = baseline.monthly("production"), baseline.monthly("sales")
     last = max(prod)
     if last < PREBUY_START:
-        return {"window": None, "note": "급증 시작(2025-09) 이전 시점"}
+        return {"window": None, "note": "이 실적월까지 누적할 초과분 구간이 없다."}
+    bp, bs = baseline.monthly("production"), baseline.monthly("sales")
     win = series.month_range(PREBUY_START, last)
     xp = lambda ks: sum(prod[k] - bp[k[1]] for k in ks)
     xs = lambda ks: sum(sales[k] - bs[k[1]] for k in ks)
@@ -95,23 +98,44 @@ def _imports(as_of) -> dict:
 
 
 def observed(as_of: str | None = None) -> dict:
-    """최근 3개월 기준 관측 신호. as_of("YYYY-MM")를 주면 그 달까지의 자료만 쓴다."""
+    """최근 3개월 관측 신호. as_of는 실적 귀속월이며 공표 시차는 별도로 적용한다."""
     cut = series.parse_ym(as_of) if as_of else None
+    import_months = series.imports("World", as_of=cut)
+    if len(import_months) < 3:
+        first = shift(min(series.imports("World")), 2)
+        raise ValueError(f"생산·수입 3개월 신호를 재생할 수 있는 첫 실적월은 {ym(first)}입니다.")
+    production_month = max(series.meti("production", as_of=cut))
+    imports_month = max(import_months)
     out = {
-        "as_of": {"production": ym(max(series.meti("production", as_of=cut))),
-                  "imports": ym(max(series.imports("World", as_of=cut)))},
+        "as_of": {"production": ym(production_month), "imports": ym(imports_month)},
         "production": _level("production", cut),
         "sales": _level("sales", cut),
         "inventory": _inventory(cut),
         "imports": _imports(cut),
         "excess": _excess(cut),
         "publication_lag_months": PUBLICATION_LAG,
-        "evidence": ["E-JP-001", "E-JP-003", "E-JP-006", "E-JP-007", "E-JP-008", "E-JP-009", "E-JP-010", "E-JP-011"],
-        "notes": ["한 달치 값은 평년에도 크게 흔들린다. 판단은 3개월 합계로 한다 (E-JP-007).",
+        "evidence": [],
+        "notes": ["생산과 판매의 평년 비교에는 최근 3개월 합계를 쓴다.",
                   "시장 지표는 제조사 판매(실내기 4.0kW 이하)로, 공업회 출하보다 범위가 좁다."],
     }
     if cut is None:  # 공업회 최신 출하는 과거 월별이 공개되지 않아 재생할 수 없다
         out["shipments_latest"] = series.shipments_latest()
         out["as_of"]["shipments"] = out["shipments_latest"][0]["period"][:7]
-        out["evidence"].append("E-JP-013")
+        out["evidence"] = ["E-JP-001", "E-JP-003", "E-JP-006", "E-JP-007", "E-JP-008",
+                           "E-JP-009", "E-JP-010", "E-JP-011", "E-JP-013"]
+    else:
+        # 최신 카드에는 이후 달의 수치가 함께 적혀 있다. 재생의 출처는 계산에 실제 사용한 시계열이다.
+        out["series_sources"] = [
+            {"publisher": "일본 경제산업성", "dataset": "생산동태통계 실내기 4.0kW 이하",
+             "file": "data/series/japan_ac_production_monthly_meti.csv", "through": ym(production_month),
+             "url": "https://www.meti.go.jp/statistics/tyo/seidou/result/ichiran/08_seidou.html",
+             "expected_release_month": ym(shift(production_month, PUBLICATION_LAG["production"]))},
+            {"publisher": "UN Comtrade", "dataset": "일본 신고 에어컨 수입 HS 841510",
+             "file": "data/series/jp_ac_imports_monthly_by_origin_comtrade.csv", "through": ym(imports_month),
+             "url": "https://comtradeapi.un.org/public/v1/preview/C/M/HS?reporterCode=392&cmdCode=841510"
+                    f"&flowCode=M&period={imports_month[0]:04d}{imports_month[1]:02d}",
+             "expected_release_month": ym(shift(imports_month, PUBLICATION_LAG["imports"]))},
+        ]
+        out["notes"].append("재생은 저장된 통계에서 귀속월까지 잘라 재계산했다. 공표 예상월은 공표 시차를 더한 달이다. "
+                            "당시 공표본을 보관하지 않아 이후 개정 여부는 확인할 수 없다.")
     return out

@@ -58,6 +58,34 @@ def _kr_japan_share_2025():
     return tot(series.kr_abs_exports("Japan"), year) / tot(series.kr_abs_exports("World"), year) * 100
 
 
+def _series_rows(filename):
+    with (series.SERIES_DIR / filename).open(encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def _monthly_amounts(filename, field):
+    rows = _series_rows(filename)
+    amounts = {series.parse_ym(row["month"]): int(row[field]) for row in rows}
+    assert len(amounts) == len(rows), filename
+    return amounts
+
+
+def _kr_customs_exports():
+    return _monthly_amounts("kr_abs_exports_to_japan_monthly_customs_2026.csv", "customs_net_weight_kg")
+
+
+def _kr_export_growth(months):
+    prior = [(year - 1, month) for year, month in months]
+    return (tot(_kr_customs_exports(), months) / tot(series.kr_abs_exports("Japan"), prior) - 1) * 100
+
+
+def _indoor_abs_kg():
+    parts = [row for row in _series_rows("jp_ac_materials_public_examples.csv")
+             if row["example_id"] == "jp_lca_2007_2_5" and row["scope"] == "indoor_unit" and row["material"] == "ABS"]
+    assert len(parts) == 4
+    return sum(float(row["mass_kg"]) for row in parts)
+
+
 def _lead_corr_max():
     exports = series.kr_abs_exports("Japan")
     months = series.month_range((2023, 1), (2025, 12))
@@ -128,6 +156,12 @@ RECOMPUTE = {  # 근거 id: (다시 계산한 값, 허용 오차)
     "E-JP-222": (lambda: _prebuy_validation()["balanced_origin+1..3"]["metrics"]["conditioned"]["WAPE_pct"], 0.005),
     "E-JP-220": (lambda: _tax_hike_october_change("manufacturer_sales"), 0.05),
     "E-JP-303": (lambda: _inventory_change_2019("2019-09"), 0),
+    "E-JP-305": (lambda: tot(_kr_customs_exports(), series.month_range((2026, 1), (2026, 10))), 0),
+    "E-JP-306": (_indoor_abs_kg, 0.00001),
+    "E-JP-307": (lambda: yoy(_monthly_amounts("jp_abs_imports_from_korea_monthly.csv", "import_weight_kg"), JAN_SEP), 0.005),
+    "E-JP-308": (lambda: tot(_monthly_amounts("jp_household_ac_shipments_monthly_industry.csv", "shipments_units"),
+                             series.month_range((2026, 4), (2026, 9))), 0),
+    "E-JP-309": (lambda: _kr_export_growth(JAN_SEP), 0.005),
 }
 
 
@@ -135,6 +169,11 @@ RECOMPUTE = {  # 근거 id: (다시 계산한 값, 허용 오차)
 def test_card_value_reproduces_from_series(card_id):
     fn, tol = RECOMPUTE[card_id]
     assert fn() == pytest.approx(CARDS[card_id]["value"], abs=tol + 1e-9)
+
+
+def test_kr_japan_ten_month_card_reproduces_growth_as_well_as_weight():
+    growth = _kr_export_growth(series.month_range((2026, 1), (2026, 10)))
+    assert f"{growth:.2f}%" in CARDS["E-JP-305"]["claim_ko"]
 
 
 def test_tax_hike_card_reproduces_both_measures_and_the_next_month():

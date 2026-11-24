@@ -17,3 +17,14 @@
 ## E-JP-016 · 2026회계연도 국내 출하 전망의 발표 시점
 
 일본냉동공조공업회(JRAIA)는 2026년 2월 일본 가정용 에어컨의 2026회계연도 국내 출하를 9,900,000대로 전망했다. 원 공업회 자료의 정확한 게시일은 미확인이다. 일본전기공업회(JEMA)는 2026년 3월 13일 JRAIA 발표 대수를 바탕으로 같은 연도 룸에어컨 출하 전망을 9,900천 대로 실었다. 두 표의 물량과 전년도 추정치 대비 비율(102.6%)은 일치한다. 2월 당시 알 수 있었던 전망을 설명할 때는 JRAIA를, 발표 중 같은 수치를 보여 줄 때는 JEMA 수량표를 쓴다. [JRAIA 2월 자료](https://www.jraia.or.jp/statistic/250302_domestic.pdf) · [JEMA 3월 발표일](https://www.jema-net.or.jp/stat/mitoshi.html) · [JEMA 수량표, PDF 6쪽](https://www.jema-net.or.jp/stat/evefa200000038jm-att/2026mitoshi_data.pdf#page=6)
+
+## 같은 기간 대일 ABS 교역의 한국 수출 신고와 일본 수입 신고
+
+두 통계 모두 HS 390330의 전 용도·모든 업체 중량을 집계한다. 한국은 목적지가 일본인 수출 신고를, 일본은 원산지가 한국인 수입 신고를 집계한다. 2026년 1~9월을 각 신고 주체의 전년 동기와 비교했다. [일본 세관의 수출 목적지·수입 원산지 정의](https://www.customs.go.jp/toukei/sankou/howto/gaiyou_e.htm)
+
+| 신고 주체와 카드 | 2025년 1~9월 | 2026년 1~9월 | 전년 동기 대비 | 2026년 9월만 전년 동월 대비 |
+|---|---:|---:|---:|---:|
+| 한국 수출 신고 · E-JP-309 | 14,117,331kg | 16,223,560kg | +14.92% | +13.48% |
+| 일본 수입 신고 · E-JP-307 | 13,360,247kg | 14,792,735kg | +10.72% | −18.61% (잠정) |
+
+1~9월 증가율은 한국 신고가 4.20%p 높고, 9월만 보면 두 신고의 증감 방향이 갈린다. 월별 통관 시점과 상대국 집계 기준이 다를 수 있고 두 표에서 개별 거래를 서로 연결할 수 없어 격차의 원인이나 운송 시차를 확정할 수 없다. 전년 한국 수출은 UN Comtrade 한국 신고값을 사용했다. E-JP-305의 +13.59%는 2026년 10월까지 포함한 별도 누계다. [관세청 조회 화면](https://tradedata.go.kr/cts/index.do) · [한국 신고 월별 자료](../data/series/kr_abs_exports_to_japan_monthly_customs_2026.csv) · [일본 재무성 2026년 9월 잠정표](https://www.e-stat.go.jp/stat-search/file-download?fileKind=1&statInfId=000040519249) · [일본 신고 월별 자료](../data/series/jp_abs_imports_from_korea_monthly.csv)

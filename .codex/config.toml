@@ -1,1 +1,7 @@
 service_tier = "ultrafast"
+
+[features]
+multi_agent = false
+
+[features.multi_agent_v2]
+enabled = false

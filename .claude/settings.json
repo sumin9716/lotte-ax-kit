@@ -3,7 +3,7 @@
   "effortLevel": "xhigh",
   "ultracode": true,
   "env": {
-    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "0",
     "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"
   },
   "permissions": {
@@ -18,6 +18,10 @@
       "Bash(python -m pytest *)",
       "Bash(python -m kit.profile *)",
       "Bash(.venv/bin/python *)",
+      "Bash(python3 scripts/team_mail.py status)",
+      "Bash(python3 scripts/team_mail.py send *)",
+      "Bash(python3 scripts/team_mail.py read *)",
+      "Bash(python3 scripts/team_mail.py wait *)",
       "Bash(bash scripts/codex.sh *)"
     ]
   },

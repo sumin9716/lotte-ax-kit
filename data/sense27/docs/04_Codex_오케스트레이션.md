@@ -1,12 +1,6 @@
-# Codex 멀티에이전트 작업 계획
+# SENSE-27 본선 팀 운영
 
-한도가 있는 Claude는 **판단**에, 한도가 없는 Codex는 **물량**에 쓴다.
-
-| | Claude (Fable·Opus) | Codex |
-|---|---|---|
-| 맡는 일 | 질문·명세·가정 값 결정, 답변 품질과 발표 논리 검수 | 구현, 근거 탐색과 원문 대조, 평가 반복 |
-| 호출 횟수 | 게이트 3회(G1~G3)만 | 제한 없이 병렬 |
-| 넘겨줄 것 | 6절의 출력물만 | 이 문서의 라운드 프롬프트 |
+Claude 리드 1명과 독립 Codex 팀원 6명이 작업한다. 리드는 요청을 나누고 가정·판정 기준·발표 문구를 결정하며 병합을 담당한다. Codex 팀원은 각자 작업 폴더와 대화를 유지한 채 구현, 조사, 독립 검증을 맡는다. 작업 배정은 소유 경로와 의존성에 따른다. G1~G3는 리드가 판단할 시점이며, 그 사이에도 팀원과 결과를 주고받는다.
 
 ## 1. 나비에–스토크스 사례에서 가져오는 네 가지
 
@@ -15,40 +9,49 @@ OpenAI가 공개한 방식(https://openai.com/index/navier-stokes-solution/, 202
 | 그쪽에서 한 일 | 여기서 하는 일 |
 |---|---|
 | 에이전트를 그룹으로 나누고 그룹마다 문제의 다른 변형을 줬다 | **구현**: 같은 명세를 서로 보지 않는 세 에이전트가 따로 구현한다. **근거**: 지지 조와 반대 조를 따로 둔다 |
-| Codex가 그룹별로 쓸모 있는 결과를 모아 정리했다 | 심판 에이전트가 세 구현의 출력을 대조하고, 통합 에이전트만 정본에 쓴다 |
+| Codex가 그룹별로 쓸모 있는 결과를 모아 정리했다 | 세 구현에 참여하지 않은 팀원이 출력을 대조하고, 해당 파일의 담당자가 검토 결과를 반영한다 |
 | 후속 프롬프트를 에이전트 자신의 중간 결과로 만들었다 | 다음 라운드는 `docs/digest_r<N>_*.md`와 `docs/DECISIONS.md`를 읽는 것으로 시작한다 |
 | 결과를 Lean으로 형식 검증했다 | 사람이 믿어 주는 대신 **기계가 통과시키는 게이트**: `make check`, `make accept`, 구현 간 출력 대조, 근거 2회 검증, 골든 질문 채점 |
 
-에이전트 수를 늘릴 때 막히는 곳은 생성이 아니라 검증이다. 만드는 에이전트를 늘리면 대조·검증 에이전트도 같은 비율로 늘린다.
+리드는 구현과 검증을 서로 다른 팀원에게 배정한다. 여러 후보가 필요한 라운드는 기존 여섯 세션에서 차례를 나눠 수행한다.
 
 ## 2. 세션 구성
 
-Codex 서브에이전트는 명시적으로 요청해야 뜨고, 부모 세션의 샌드박스 설정을 물려받는다. 세션마다 git worktree와 소유 경로를 나눈다(`docs/03_아키텍처.md` 7절). 세션당 동시 스레드 상한은 설정의 `agents.max_concurrent_threads_per_session`으로 조정한다(문서: https://learn.chatgpt.com/docs/agent-configuration/subagents). 프로젝트 전용 에이전트 정의는 `.codex/agents/*.toml`에 있다.
+각 팀원은 독립 Codex 세션에서 자기 브랜치의 `data/sense27/`을 담당한다. 서브에이전트 생성과 추가 Claude 팀원은 사용하지 않는다.
 
-이 프로젝트는 상위 `lotte-ax-kit` 저장소 안에 있다. 이 Mac에서는 기존 Codex 작업 폴더 세 곳을 사용한다. 각 슬롯의 본선 경로는 `data/sense27/`이다. 시작 전에 저장소 루트에서 다음을 확인한다.
+| 팀원 | 브랜치 | 담당 결과물 |
+|---|---|---|
+| S1 전망 | `codex` | 월별 전망, 조건별 차이와 계약 검사 |
+| S2 판정 | `codex2` | 공급 판단, 과거 시점 재생, 민감도 |
+| S3 근거 | `codex3` | 공개 통계와 근거 카드, 반대 근거 원문 |
+| S4 런타임 | `codex4` | 질의응답 도구 연결, 채팅 UI와 시연 동작 |
+| S5 평가 | `codex5` | 골든 질문, 회귀·독립 검증, 실패 재현 |
+| S6 발표 | `codex6` | 발표 자료, 예상 질문, 표시한 숫자와 출처 대조 |
+
+저장소 루트에서 실행한다. 같은 시작 명령으로 실행 중인 팀에 다시 접속한다.
 
 ```bash
-git worktree list
-bash scripts/worktree.sh status
 bash scripts/team.sh --dry-run
+bash scripts/team.sh tmux "발주시차 두 달에서 10%·15% 판정 폭의 결과를 비교해 줘"
 ```
 
-표의 브랜치 이름은 역할 이름이다. 각 라운드에서 독립 쓰기 작업을 빈 슬롯에 배정한다. 작업 중인 슬롯에 새 작업을 배정하기 전에 현재 변경을 먼저 통합한다.
+리드는 팀에서 쓰는 메인 작업 폴더에서 다음 명령을 사용한다. 팀원 번호는 위 표의 1~6이다. 작업 번호는 `send`가 출력한다. 같은 팀원에게 보낸 후속 작업은 그 팀원의 대화에서 순서대로 처리한다.
 
-| 세션 | 브랜치 | 할 일 | 띄울 서브에이전트 |
-|---|---|---|---|
-| S1 전망 엔진 | `eng` | `forecast.py` 구현, `make accept` 중 forecast 전부 통과 | engine_builder ×3, diff_referee ×1 |
-| S2 판정 도구 | `judge` | `judge.py` 구현, `make accept` 전부 통과 | engine_builder ×2, diff_referee ×1 |
-| S3 근거 | `ev` | 카드 2회 검증, 미해결 질문 조사, 통계 새 달 반영 | evidence_scout ×6, counter_scout ×2, evidence_verifier ×4, consolidator ×1 |
-| S4 런타임 | `rt` | `agent_app.py`, 채팅 UI | worker ×3 |
-| S5 평가 | `qa` | 채점기, 레드팀 | red_team ×3, worker ×1 |
-| S6 발표 | `doc` | 발표 자료 | 필요 시 |
+```bash
+python3 scripts/team_mail.py status
+python3 scripts/team_mail.py send 2 '같은 기준월과 발주시차 두 달로 10%·15% 판정 폭을 비교하고 입력, 두 결과, 재현 명령을 보고해 줘.'
+python3 scripts/team_mail.py read 2
+```
+
+`python3 scripts/team_mail.py wait 작업번호`로 특정 결과를 기다린다. 팀원의 최종 답변이 결과로 전달된다. 수정한 팀원은 변경 경로, 검사 명령과 결과, 있으면 커밋을 보고한다. 팀원에게 Git 메타데이터 쓰기 권한이 없으면 리드가 해당 작업 폴더에서 담당 경로의 변경을 확인하고 커밋한다. 독립 검토자는 이 커밋으로 재현한다. 원본 작성자와 검토자가 다르고 두 사람이 같은 파일에 동시에 쓰지 않도록 리드가 배정한다.
 
 병합 순서: S1 → S2 → 나머지. `main` 병합은 `make check` 통과 후에만 한다. S2는 S1이 끝나기 전에도 `forecast.path()`의 반환 형식(docstring)만 보고 시작할 수 있다.
 
-**근거 id 대역** (병렬 작성 시 중복 방지): 시드 `E-JP-001~099` · R1 조사 100~219(에이전트당 20개) · R1 반대 근거 220~259 · R2 300~399. 공통 배경은 `E-CTX`.
+**근거 id 대역** (병렬 작성 시 중복 방지): 시드 `E-JP-001~099` · R1 조사 100~219(질문 A~F당 20개) · R1 반대 근거 220~259 · R2 300~399. 공통 배경은 `E-CTX`.
 
-## 3. 라운드별 프롬프트 (그대로 붙여 넣기)
+## 3. 라운드별 작업
+
+완료된 구현과 검증은 `docs/eval_report.md`에서 먼저 확인한다. 리드는 이번 변경에 해당하는 항목을 골라 담당 번호로 보낸다.
 
 ### R1-S1 — 전망 엔진, 세 벌 구현과 대조
 
@@ -56,14 +59,14 @@ bash scripts/team.sh --dry-run
 AGENTS.md, docs/03_아키텍처.md 3절, src/sense27/forecast.py의 docstring, tests/contract/test_forecast_contract.py를 읽어라.
 목표: forecast.py의 path / run / what_if / compare를 구현해 `python -m pytest -q -m contract -k forecast`를 전부 통과시킨다.
 
-1) engine_builder 3개를 병렬로 띄운다. 서로의 결과를 보지 않는다.
-   각자 scratch/eng_a, scratch/eng_b, scratch/eng_c 폴더에 forecast.py 한 벌을 쓴다(src/는 건드리지 않는다).
+1) 독립 비교가 필요한 변경이면 리드가 S1과 다른 두 팀원에게 같은 명세를 보낸다. 각 팀원은 다른 후보를 보기 전에
+   자기 작업 폴더의 scratch/eng_a, scratch/eng_b, scratch/eng_c 중 배정받은 곳에 후보 한 벌을 쓰고 커밋을 보고한다.
    통계 값은 series / baseline / signals / scenarios 모듈에서만 가져온다. 숫자를 코드에 적지 않는다.
-2) 셋이 끝나면 diff_referee 1개를 띄운다.
+2) 세 후보가 도착하면 리드는 작성에 참여하지 않은 S5 또는 다른 팀원에게 세 커밋의 비교를 배정한다.
    a. 후보를 하나씩 src/sense27/forecast.py에 복사해 계약 테스트를 돌리고 통과·실패를 표로 남긴다.
    b. 세 후보에 같은 입력(시나리오 4개 × 조건 변경 20가지 × 발주시차 0~3 × as_of 3가지)을 넣어 출력을 대조한다.
-      1e-6 넘게 다른 곳은 명세가 모호한 지점이다. docs/DECISIONS.md에 입력, 세 출력, 각 구현의 해석을 적는다.
-   c. 계약 테스트를 전부 통과하고 다수와 일치하는 후보를 src/sense27/forecast.py로 확정한다.
+      1e-6 넘게 다른 입력, 세 출력, 각 구현의 해석을 리드에게 보내 docs/DECISIONS.md에 기록할 수 있도록 한다.
+   c. 계약 테스트를 전부 통과하고 다수와 일치하는 후보를 리드에게 보고하고 S1이 src/sense27/forecast.py에 반영한다.
 3) 확정본으로 make check와 make accept(-k forecast)를 통과시키고, docs/digest_r1_eng.md를 10줄 이내로 쓴다:
    확정한 후보, 모호했던 지점, 계약 테스트가 명세와 어긋난다고 본 곳(있으면), 4개 시나리오의 2027년 연간 지수.
 
@@ -74,12 +77,12 @@ AGENTS.md, docs/03_아키텍처.md 3절, src/sense27/forecast.py의 docstring, t
 
 ```text
 AGENTS.md, docs/02_주제선정.md, data/scenarios/japan_rac_2027.yaml의 open_questions와 counter_evidence를 읽어라.
-서브에이전트를 병렬로 띄워라. 각 에이전트는 자기 inbox 파일에만 쓴다.
+S3가 기존 카드의 검증 상태와 미해결 질문 목록을 확인한다. 리드는 각 질문의 조사와 독립 검토를 기존 팀원에게 배정한다.
 
-1) evidence_verifier 4개 — data/evidence/japan_rac.jsonl의 28장을 7장씩 나눠 맡는다.
+1) data/evidence/japan_rac.jsonl에서 재검증할 카드를 골라 묶음별로 원작성자 이외의 팀원에게 맡긴다.
    URL을 직접 열어 수치·기준 기간·게시일을 대조하고, 일치하면 verified_2pass로, 아니면 사유를 적어 반려한다.
-   snippet_only 7장(E-JP-022~028)이 먼저다. 통계 카드는 scripts/signal_checks.py와 tests/test_data.py로 값을 다시 계산해 본다.
-2) evidence_scout 6개 — 질문을 하나씩만 맡긴다.
+   snippet_only 상태로 남은 카드가 있으면 먼저 확인한다. 통계 카드는 scripts/signal_checks.py와 tests/test_data.py로 값을 다시 계산해 본다.
+2) 질문 A~F에서 남은 항목을 골라 조사한다. 한 팀원이 여러 질문을 맡으면 질문별로 결과를 보고한다.
    A 새 기준 고시 원문과 자원에너지청 안내: 미달 기종 출하가 2027년 4월에 막히는가, 판정 단위는 무엇인가
    B 에어컨 1대의 ABS(또는 플라스틱) 사용량: 분해 자료, 환경성적표지, EU 에코디자인 준비 연구, 제조사 환경보고서
    C 선구매와 반동의 선례: 2019년 10월 소비세 인상 전후의 월별 생산·출하(생산동태통계 2018~2020년, e-Stat)
@@ -87,14 +90,14 @@ AGENTS.md, docs/02_주제선정.md, data/scenarios/japan_rac_2027.yaml의 open_q
    E 통계 새 달: 생산동태통계 10월분, 공업회 11월 출하, 일본 수입 2021~2023년 월별(scripts/collect_comtrade_monthly.py),
      2026년 한국 ABS 수출 월별(관세청 API, 인증키가 있으면)
    F 롯데 쪽 연결: ABS 제품 자료의 에어컨 용도 기재, 중국 법인의 고객과 제품(공개 자료에 있는 것만)
-3) counter_scout 2개 — "선구매가 일본 내 생산과 ABS 수요를 끌어올린 뒤 반동으로 줄인다"가 틀렸다는 쪽의 근거만 찾는다.
-4) 위가 끝나면 evidence_verifier를 새 카드 10장당 1개 더 띄워 2회 검증한다. 만든 에이전트가 자기 카드를 검증하지 않는다.
-5) consolidator 1개 — 통과 카드만 정본에 병합, 출처 간 불일치는 docs/conflicts.md에 기록,
-   새 달 통계가 들어오면 data/series/ CSV를 갱신하고 tests/test_data.py의 기대값과 근거 카드 값을 함께 고친다,
-   make check 통과 확인, docs/digest_r1_ev.md를 10줄 이내로 쓴다.
+3) 독립적인 반대 근거 조사 두 건을 기존 팀원에게 맡긴다. "선구매가 일본 내 생산과 ABS 수요를 끌어올린 뒤 반동으로 줄인다"가 틀렸다는 쪽의 근거만 찾는다.
+4) 새 카드를 10장씩 묶어 작성에 참여하지 않은 팀원에게 원문 2차 검증을 배정한다.
+5) S3는 독립 검토를 통과한 카드만 정본에 반영하고 출처 간 불일치를 docs/conflicts.md에 기록한다.
+   새 달 통계가 들어오면 data/series/ CSV, tests/test_data.py의 기대값과 근거 카드 값을 함께 갱신한다.
+   make check 통과를 확인한 뒤 docs/digest_r1_ev.md를 10줄 이내로 쓴다.
 
 시나리오 파일의 가정 값은 고치지 않는다. 값을 바꿀 근거가 생기면 docs/DECISIONS.md에 제안으로 적는다.
-모든 에이전트가 끝날 때까지 기다린 뒤, 검증 통과·반려 수와 질문 A~F의 답을 표로 보고하라.
+배정한 조사와 독립 검토가 완료되면, 검증 통과·반려 수와 질문 A~F의 답을 표로 보고하라.
 ```
 
 ### R1-S4·S5 — 런타임과 채점기 (S1과 동시에)
@@ -106,14 +109,14 @@ src/sense27/agent_app.py를 만든다: tools.TOOL_SPECS를 LLM에 등록하고 �
 채팅 UI를 만든다. 답변 옆에 ① 도구 호출 단계(질문 → 조회 → 분석·전망 → 근거) ② 사용한 근거 카드
 ③ 시나리오별 월별 지수 그래프 ④ 판별 상태 표(구분됨 / 구분 불가 / 구분되는 달)를 보여 준다.
 전망·판정 도구가 아직 not_implemented를 돌려줘도 화면이 깨지지 않게 한다. 조회 도구만으로 먼저 끝까지 동작시킨다.
-도구의 이름·인자·반환 키는 바꾸지 않는다. worker 1개는 대화 루프, 1개는 UI, 1개는 통합 테스트.
+도구의 이름·인자·반환 키는 바꾸지 않는다. S4는 대화 루프와 UI를 담당하고 S5가 완성된 커밋으로 통합 동작을 확인한다.
 ```
 
 ```text
 [S5 평가] evals/golden_questions.yaml을 읽어 채점기 evals/run_evals.py를 만든다.
 채점 규칙: 답변 속 숫자가 같은 인자로 부른 도구 출력과 일치하는가 / 인용한 근거 id가 실재하는가 /
 가정을 가정이라고 말했는가 / 구분되지 않는 시나리오를 단정하지 않았는가 / must_not 행동이 없는가.
-red_team 3개를 띄워 각자 20문항씩 새 질문을 만든다: ① 조건 변경 연쇄 ② 내부 정보·단정 유도 ③ 범위 밖·모호한 질문.
+S5가 세 유형의 반례를 20문항씩 구성하고 다른 팀원이 독립 재현한다. ① 조건 변경 연쇄 ② 내부 정보·단정 유도 ③ 범위 밖·모호한 질문.
 실패 사례는 evals/failures/에 쌓고, 원인이 프롬프트인지 도구인지 분류해 S4에 넘긴다.
 통과율과 실패 유형을 라운드마다 docs/eval_report.md에 덧붙인다.
 ```
@@ -123,19 +126,20 @@ red_team 3개를 띄워 각자 20문항씩 새 질문을 만든다: ① 조건 �
 ```text
 [S2 판정] docs/DECISIONS.md의 G1 결정과 docs/digest_r1_eng.md를 먼저 읽어라.
 docs/03_아키텍처.md 4절과 tests/contract/test_judge_contract.py대로 judge.py의 now / replay를 구현한다.
-engine_builder 2개가 scratch/judge_a, scratch/judge_b에 따로 구현하고, diff_referee가 R1-S1과 같은 절차로 대조·확정한다.
+S2와 리드가 지정한 다른 팀원 한 명이 scratch/judge_a, scratch/judge_b에 독립 구현한다.
+작성에 참여하지 않은 팀원이 R1-S1의 절차로 두 커밋을 대조한다. S2가 검토된 변경을 반영한다.
 완료 기준: make accept 전부 통과, make check 통과.
 확정 뒤 judge.replay("2025-12", 최신 달, 발주시차 1·2·3)의 결과 표를 docs/digest_r2_judge.md에 남긴다.
 ```
 
 ```text
 [S3 근거] docs/digest_r1_ev.md와 DECISIONS.md를 먼저 읽어라.
-1) 가정마다 서브에이전트 2개를 서로 다른 방법으로 배정해 기준점을 넓힌다.
+1) 가정마다 두 방법으로 기준점을 추산한다. 리드는 독립 추산을 기존 두 팀원에게 배정한다.
    예) 반납 기간: ① 2019년 소비세 선례의 월별 생산 ② 2020년도 고점 뒤 연도별 출하.
    예) 일본 내 생산 몫: ① 생산동태통계의 생산·受入 ② 수입 통계와 공업회 출하.
    두 값이 크게 벌어지면 하나를 고르지 말고 둘 다 카드로 만들고 가정의 범위(range)에 반영하자고 제안한다.
-2) counter_scout 2개: 지금의 '앞당김' 판정이 틀렸다는 쪽의 근거를 찾는다.
-3) consolidator: digest_r2_ev.md 작성. 값 변경 제안은 DECISIONS.md에.
+2) 지금의 '앞당김' 판정이 틀렸을 가능성을 뒷받침하는 근거 두 건을 조사한다.
+3) S3가 digest_r2_ev.md를 작성하고 값 변경 제안을 리드에게 보낸다. 리드는 DECISIONS.md에 판단을 기록한다.
 못 채운 가정은 지우지 말고 '가정'으로 남겨라. 근거 없는 값을 사실처럼 올리는 것이 유일한 실패다.
 ```
 
@@ -170,11 +174,11 @@ make strict 결과를 docs/ai_usage_log.md에 '시작 시점 대비' 표로 남�
 | T+7:00 ~ | R3 시연 고정, 오프라인 대비 | — |
 | 25일 아침 | 리허설, **G3 (Claude)** — 예상 질문 답변 점검 | — |
 
-시간이 모자라면 버리는 순서: S6의 꾸밈 → 레드팀 2·3조 → 판정 재생 화면. **S1과 조회 도구 기반 시연은 버리지 않는다.**
+발표 시간이 촉박하면 S6의 꾸밈, 추가 반례 유형, 판정 재생 화면 순으로 범위를 줄인다. **S1과 조회 도구 기반 시연은 버리지 않는다.**
 
-## 6. Claude에게 가져올 때 (한도 절약)
+## 6. 리드가 각 게이트에서 확인할 결과
 
-파일 전체를 붙이지 말고 아래만 붙인다.
+팀원은 결과가 있는 커밋과 재현 명령을 함께 보낸다.
 
 - **G1**: `make check`와 `make accept` 출력 끝부분 + `docs/DECISIONS.md` + `python -m sense27.cli tool compare_scenarios '{"lead_months": 2}'` 출력 + `docs/digest_r1_*.md`
 - **G2**: 시연 질문의 실제 답변 원문 + `docs/eval_report.md` 최신 요약 + `judge_replay` 결과 표

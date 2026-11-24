@@ -1,45 +1,110 @@
 #!/usr/bin/env bash
-# Codex 작업 폴더(git worktree)를 만든다/맞춘다. Codex가 파일을 고치는 일은 여기서만 한다.
-# 파일을 고치는 Codex는 동시에 최대 3개 — 서로 덮어쓰지 않게 하나당 폴더·브랜치를 따로 쓴다.
-#   1번: ../lotte-ax-kit-codex (codex 브랜치) · 2번: ../lotte-ax-kit-codex2 (codex2) · 3번: ../lotte-ax-kit-codex3 (codex3)
-#   bash scripts/worktree.sh            # 3개 다 없으면 만들고 가상환경·원본 자료 링크(개수: N=1 bash scripts/worktree.sh)
-#   bash scripts/worktree.sh sync       # 메인의 최신 커밋을 모든 codex 브랜치로 합침(Codex 작업 시작 전에)
-#   bash scripts/worktree.sh status     # 메인과 각 폴더의 커밋 차이
-#   메인으로 가져오기(리드, 팀원이 멈춘 때): git merge codex codex2 codex3  또는  git cherry-pick <커밋>
+# 본선 Codex 팀원마다 별도 폴더와 브랜치를 사용한다. 첫 슬롯의 브랜치는 codex, 나머지는 codex2~codex6이다.
+#   bash scripts/worktree.sh [create|sync|status]  (범위를 줄이려면 N=1~6)
+#   bash scripts/worktree.sh path 4
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}
-MAIN=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)   # 작업 폴더에서 실행해도 메인 폴더를 가리킨다
-PARENT=$(dirname "$MAIN"); N=${N:-3}
-CUR=$(git -C "$MAIN" rev-parse --abbrev-ref HEAD)
-slot() { if [ "$1" = 1 ]; then echo "$PARENT/lotte-ax-kit-codex codex"; else echo "$PARENT/lotte-ax-kit-codex$1 codex$1"; fi; }
 
-case "${1:-create}" in
-  create)
-    EX="$(git rev-parse --git-common-dir)/info/exclude"; mkdir -p "$(dirname "$EX")"
-    grep -qx '/.venv' "$EX" 2>/dev/null || echo '/.venv' >> "$EX"
-    grep -qx '/data/raw' "$EX" 2>/dev/null || echo '/data/raw' >> "$EX"
-    for i in $(seq 1 "$N"); do
-      read -r WT BR <<<"$(slot "$i")"
-      if [ ! -d "$WT" ]; then
-        if git show-ref --verify --quiet "refs/heads/$BR"; then git -C "$MAIN" worktree add "$WT" "$BR"; else git -C "$MAIN" worktree add -b "$BR" "$WT" "$CUR"; fi
+# Git의 첫 항목은 주 작업 폴더이다. 어느 연결된 worktree에서 호출해도 같은 경로를 쓴다.
+IFS= read -r -d '' primary < <(git worktree list --porcelain -z)
+MAIN=${primary#worktree }
+COMMON=$(git rev-parse --path-format=absolute --git-common-dir)
+N=${N:-6}
+action=${1:-create}
+
+die() { echo "$*" >&2; exit 1; }
+
+select_slot() {
+  case "$1" in
+    1) BR=codex ;;
+    [2-6]) BR=codex$1 ;;
+    *) die "슬롯은 1~6 중 하나여야 해요." ;;
+  esac
+  WT="$MAIN-$BR"
+}
+
+if [ "$action" = path ] && [ "$#" = 2 ]; then
+  select_slot "$2"
+  printf '%s\n' "$WT"
+  exit 0
+fi
+case "$action" in create|sync|status) ;; *) die "사용: bash scripts/worktree.sh [create|sync|status|path 1~6]" ;; esac
+[ "$#" -le 1 ] || die "예상하지 않은 인자가 있어요."
+case "$N" in [1-6]) ;; *) die "N은 1~6 중 하나여야 해요." ;; esac
+base=$(git -C "$MAIN" rev-parse HEAD)
+
+verify_worktree() {
+  [ ! -L "$WT" ] && [ -f "$WT/.git" ] &&
+    [ "$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)" = "$COMMON" ] &&
+    [ "$(git -C "$WT" symbolic-ref -q HEAD)" = "refs/heads/$BR" ] ||
+    die "$WT 경로와 $BR 브랜치가 이 저장소의 팀원 worktree로 일치하는지 확인해 주세요."
+}
+
+share_data() {
+  if [ ! -e "$WT/.venv" ] && [ ! -L "$WT/.venv" ]; then
+    ln -s "$MAIN/.venv" "$WT/.venv"
+  fi
+  mkdir -p "$WT/outputs"
+  # 예전 worktree는 raw 전체가 링크다. 새 worktree에서는 README 등 추적 파일과 개인 자료를 보존한다.
+  if [ ! -L "$WT/data/raw" ] && [ -d "$MAIN/data/raw" ]; then
+    mkdir -p "$WT/data/raw"
+    local source_file relative destination
+    shopt -s nullglob dotglob
+    for source_file in "$MAIN"/data/raw/*; do
+      relative="data/raw/${source_file##*/}"
+      destination="$WT/$relative"
+      [ ! -e "$destination" ] && [ ! -L "$destination" ] || continue
+      # 다른 작업자가 옮겼거나 지운 추적 파일을 링크로 되살리지 않는다.
+      if git -C "$WT" cat-file -e "HEAD:$relative" 2>/dev/null ||
+          git -C "$WT" ls-files --error-unmatch -- "$relative" >/dev/null 2>&1; then
+        continue
       fi
-      # 가상환경과 원본 자료는 링크(복사·수정하지 않음). outputs/는 따로 둬서 결과가 섞이지 않게
-      [ -e "$WT/.venv" ] || ln -s "$MAIN/.venv" "$WT/.venv"
-      if [ ! -L "$WT/data/raw" ]; then rm -rf "$WT/data/raw"; ln -s "$MAIN/data/raw" "$WT/data/raw"; fi
-      mkdir -p "$WT/outputs"
-      # 링크 때문에 git 상태가 더러워지지 않게(실수로 README 삭제를 커밋하지 않도록)
-      git -C "$WT" update-index --skip-worktree data/raw/README.md
-      echo "Codex 작업 폴더 $i: $WT (브랜치 $BR) · 열기: cd \"$WT\" && codex"
-    done ;;
-  sync)
-    for i in $(seq 1 "$N"); do read -r WT BR <<<"$(slot "$i")"; [ -d "$WT" ] || continue
-      git -C "$WT" merge --no-edit "$CUR" && echo "메인($CUR) → $BR 합침 완료"; done ;;
-  status)
-    for i in $(seq 1 "$N"); do read -r WT BR <<<"$(slot "$i")"; [ -d "$WT" ] || continue
-      echo "== $BR ($WT)"
-      echo "메인에만 있는 커밋:"; git -C "$MAIN" log -10 --oneline "$BR..$CUR"
-      echo "${BR}에만 있는 커밋:"; git -C "$MAIN" log -10 --oneline "$CUR..$BR"
-      git -C "$WT" status --short | sed -n '1,10p'; done ;;
-  *) echo "사용: bash scripts/worktree.sh [create|sync|status]"; exit 1 ;;
-esac
+      ln -s "$source_file" "$destination"
+    done
+    shopt -u nullglob dotglob
+  fi
+}
+
+if [ "$action" = create ]; then
+  # Git의 디렉터리 제외 패턴은 .venv 링크에는 적용되지 않는다. 예전 raw 링크도 계속 제외한다.
+  exclude="$COMMON/info/exclude"
+  mkdir -p "$COMMON/info"
+  for pattern in '/.venv' '/data/raw'; do
+    grep -Fxq "$pattern" "$exclude" 2>/dev/null || printf '%s\n' "$pattern" >> "$exclude"
+  done
+fi
+
+for ((i=1; i<=N; i++)); do
+  select_slot "$i"
+  if [ ! -e "$WT" ] && [ ! -L "$WT" ]; then
+    [ "$action" = create ] || continue
+    if git -C "$MAIN" show-ref --verify --quiet "refs/heads/$BR"; then
+      git -C "$MAIN" worktree add "$WT" "$BR"
+    else
+      git -C "$MAIN" worktree add -b "$BR" "$WT" "$base"
+    fi
+  fi
+  verify_worktree
+  case "$action" in
+    create)
+      share_data
+      printf 'Codex %s: %s (%s)\n' "$i" "$WT" "$BR"
+      ;;
+    sync)
+      if git -C "$WT" merge-base --is-ancestor "$base" HEAD; then
+        continue
+      fi
+      [ -z "$(git -C "$WT" status --porcelain)" ] || die "$BR 에 작업 중인 변경이 있어요. 변경을 정리한 뒤 동기화해 주세요."
+      git -C "$WT" merge --ff-only --no-overwrite-ignore "$base" ||
+        die "$BR 의 커밋을 확인하고 메인과 수동 통합해 주세요."
+      ;;
+    status)
+      printf '== %s (%s)\n메인에만 있는 커밋:\n' "$BR" "$WT"
+      git -C "$WT" log -10 --oneline "HEAD..$base"
+      echo "${BR}에만 있는 커밋:"
+      git -C "$WT" log -10 --oneline "$base..HEAD"
+      git -C "$WT" status --short | sed -n '1,10p'
+      ;;
+  esac
+done

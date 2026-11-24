@@ -6,6 +6,8 @@
 
 루트에서 `make setup`으로 환경을 준비하고 `make app`으로 본선 대화 화면을 열어요. `make sense-check`는 통계·근거 검증, `make sense-accept`는 전망·판정 계약, `make sense-eval`은 골든 질문 평가, `make sense-backtest`는 일본 내 생산 실적과 전망 오차를 대조해요. [인계 검증 결과](data/sense27/docs/eval_report.md) · [3분 시연 대본](data/sense27/docs/05_시연_발표.md)
 
+개발팀은 저장소 루트에서 `bash scripts/team.sh tmux`로 열어요. Claude 리드 1명과 독립 Codex 팀원 6명(전망·판정·근거·런타임·평가·발표)이 각자 작업을 이어가요. 시작 전에 구성을 확인하려면 `bash scripts/team.sh --dry-run`을 써요. [팀 운영과 작업 배정](data/sense27/docs/04_Codex_오케스트레이션.md)
+
 ## 고객별 단기 예측 모의 과제팩
 
 본선 당일 폴더째 열어 바로 쓰는 키트예요. 자료를 표준 테이블로 바꾸는 **어댑터**만 새로 쓰면
@@ -60,7 +62,7 @@ Claude Code 안에서 Codex를 부를 수 있어요: `/codex:review`(리뷰) · 
 | `data/sample/mock_pack/` | 모의 과제팩(가상 자료) · `data/external/indicators.csv` 미리 받은 FRED 지표 |
 | `docs/` | 첫 1시간 점검표, 현업 질문, 발표 뼈대, SAP 연결표, 사건 달력·공시 대조, 어댑터 작성법, Claude Code↔Codex 연결 |
 | `prompts/` | Agent 시스템 프롬프트, 단계별 작업 프롬프트 |
-| `.claude/` | 프로젝트 설정(에이전트 팀 실험 기능 켬, data/raw 수정·.env 읽기 금지), 서브에이전트 4개, 스킬 4개 |
+| `.claude/` | Claude 리드의 모델·권한, 모의 과제팩용 에이전트와 스킬. `team.sh --legacy`에서 Claude 팀원 기능을 켠다. |
 
 ## 모의 과제팩으로 확인한 결과 (2026-11-16, 이 키트 그대로 실행)
 | 항목 | 결과 |
@@ -77,7 +79,7 @@ Claude Code 안에서 Codex를 부를 수 있어요: `/codex:review`(리뷰) · 
   모델 이름은 `.env`의 `OPENAI_MODEL`(기본 gpt-6.1-sol)·`ANTHROPIC_MODEL`(기본 claude-sonnet-5-5)로 바꿔요.
 - **맥북 설치**: 리눅스에서 확인했어요. `setup_env.sh`는 맥 기본 bash로 돌도록 썼지만 첫 실행은 직접 봐 주세요.
 - 외부 지표 받기(FRED 6종)는 2026-11-16에 실제로 내려받아 확인했어요.
-- 11월 24일 본선 실행기에 연결한 Codex CLI는 0.172.0이며 companion은 1.0.6이에요. 이 Mac에서는 Codex 로그인과 세 작업 폴더의 상태 조회를 확인했어요. Claude Max 로그인은 인계할 터미널에서 확인해요. [본선 실행 환경과 검증 기록](data/sense27/docs/eval_report.md)
+- 11월 24일 본선 실행기는 Codex CLI 0.172.0으로 여섯 팀원의 독립 작업 폴더를 사용해요. Claude Max 로그인은 인계할 터미널에서 확인해요. Codex 플러그인의 companion 1.0.6은 모의 과제팩에서 사용해요. [본선 실행 환경과 검증 기록](data/sense27/docs/eval_report.md)
 
 ## 원칙
 원본은 고치지 않는다 · 원점에 알 수 없던 정보는 쓰지 않는다 · 새 신호는 과거 검증으로 확인된 것만 남긴다 · Agent의 숫자는 도구에서만 나온다.

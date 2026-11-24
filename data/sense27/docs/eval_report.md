@@ -1,6 +1,6 @@
 # 16:10 Claude Code Max 인계
 
-2026년 11월 24일. 본선의 기본 진입점은 저장소 루트의 `make app`이다. 공개 통계로 일본 내 에어컨 생산을 전망하고, 사용자가 입력한 시차로 ABS 공급 준비 시점을 계산한다. `bash scripts/team.sh tmux --dry-run`은 팀이나 모델을 시작하지 않고 본선 프롬프트·실행 파일·자료 경로를 출력한다.
+2026년 11월 24일. 시연 앱은 저장소 루트에서 `make app`으로 연다. 공개 통계로 일본 내 에어컨 생산을 전망하고, 사용자가 입력한 시차로 ABS 공급 준비 시점을 계산한다. 개발팀은 `bash scripts/team.sh tmux`로 연다. Claude 리드 한 명이 전망·판정·근거·런타임·평가·발표를 맡은 독립 Codex 팀원 여섯 명에게 작업을 배정한다. 구성만 확인하려면 같은 명령에 `--dry-run`을 붙인다. [팀원별 운영 방법](04_Codex_오케스트레이션.md)
 
 ## 16:10에 이어갈 작업
 
@@ -34,7 +34,9 @@
 
 ## 인계 범위
 
-이 Mac의 Claude Code 2.1.331은 공개 최신 릴리스와 일치했다. 팀 실행기와 Codex companion은 사용자 전용 경로의 Codex CLI 0.172.0을 먼저 사용한다. ARM64 배포물의 SHA-256을 공식 값과 대조하고 실행 버전·로그인·세 작업 폴더의 상태 조회를 확인했다. 해당 설치가 없는 Mac에서는 PATH의 Codex를 사용한다. [Claude Code 릴리스](https://github.com/anthropics/claude-code/releases/tag/v2.1.331) · [Codex 배포 정보와 체크섬](https://formulae.brew.sh/api/cask/codex.json)
+이 Mac의 Claude Code는 2.1.331이다. 팀 실행기는 프로젝트 전용 Codex CLI 0.172.0을 먼저 사용하고, 해당 설치가 없는 Mac에서는 PATH의 Codex를 사용한다. ARM64 배포물의 SHA-256을 공식 값과 대조했다. [Claude Code 릴리스](https://github.com/anthropics/claude-code/releases/tag/v2.1.331) · [Codex 배포 정보와 체크섬](https://formulae.brew.sh/api/cask/codex.json)
+
+여섯 Codex 작업 폴더를 이 Mac에 준비했다. 로컬 대역으로 여섯 작업자의 서로 다른 대화 ID, 첫 작업 수신, 같은 ID로 후속 작업 처리, 팀 재접속과 일부 창 생성 실패 시 정리를 확인했다. 설치된 Codex CLI로도 오프라인에서 같은 ID의 대화를 다시 여는 동작을 확인했다. 이 셸은 tmux 소켓 생성을 차단해 창 관리는 대역으로 시험했다. 로그인된 두 서비스의 실시간 응답은 인계 시 확인한다.
 
 현재 작업 셸에서 Claude 인증 상태는 `loggedIn: false`였다. 16:10에 사용할 터미널에서 `claude auth status`로 확인하고, 로그인되지 않은 경우 `claude auth login`을 사용한다.
 

@@ -130,7 +130,7 @@ class Conversation:
         tax_case = ("2019" in q and re.search(r"증세|소비세|세금|세율|선구매|반동|반납\s*(?:률|비율)", q)) or (
             re.search(r"증세|소비세\s*인상", q) and not re.search(r"20\d{2}", q))
         if tax_case:
-            past = turn.call("get_evidence", ids=["E-JP-220", "E-JP-101"])
+            past = turn.call("get_evidence", ids=["E-JP-220", "E-JP-303", "E-JP-101"])
             text = view.render("get_evidence", past)
             if not any("error" not in card for card in past.get("cards", [])):
                 return text, False
@@ -162,9 +162,11 @@ class Conversation:
         ids = re.findall(r"E-(?:JP|CTX)-\d{3}", q.upper())
         if ids:
             return turn.answer("get_evidence", ids=ids), True
-        if re.search(r"사업\s*기회|사업성|중국\s*법인|공급\s*기회", q):
-            text = "중국산 완제품 증가를 근거로 중국 생산업체에 ABS 공급 가능성을 확인할 수 있습니다. 현지 법인의 실제 납품은 미확인 가설입니다."
-            return text + "\n\n" + turn.answer("get_evidence", ids=["E-CTX-008", "E-JP-010", "E-CTX-002", "E-JP-018"]), True
+        if re.search(r"사업\s*기회|사업성|중국\s*법인|공급\s*기회|(?:파나소닉|광저우).{0,20}(?:구매|조달|영업)", q):
+            text = ("영업 확인 후보는 파나소닉 광저우 공장 내 조달 창구입니다. 일본향 일부 모델은 생산 이전 계획이 있어 "
+                    "2027년 대상 모델과 조립지, 외장 사출업체와 수지 발주자, 승인 등급을 차례로 확인해야 합니다. "
+                    "롯데 ABS 채택 여부와 납품 물량은 공개 자료에서 확인되지 않았습니다.")
+            return text + "\n\n" + turn.answer("get_evidence", ids=["E-JP-010", "E-JP-300", "E-JP-301", "E-JP-302", "E-CTX-008"]), False
 
         catalog = self.catalog
         year = next(p["default"][:4] for p in catalog["parameters"] if p["param"] == "rebound_start")

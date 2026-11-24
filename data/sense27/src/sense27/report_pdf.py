@@ -186,7 +186,7 @@ def build_report_pdf(report: dict) -> bytes:
         story.extend([_text("핵심 요약", "heading"), _text(report["summary"])])
     actions = [a for a in report.get("actions", []) if _plain(a)]
     if actions:
-        story.append(_text("실행 사항", "heading"))
+        story.append(_text("후속 검토 항목", "heading"))
         story.extend(_text(f"{i}. {_plain(item)}", "item") for i, item in enumerate(actions, 1))
     for info in report.get("tables", []):
         cols = info.get("columns") or []

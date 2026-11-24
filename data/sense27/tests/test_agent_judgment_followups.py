@@ -148,13 +148,9 @@ def model_requesting(name, arguments):
     return client
 
 
-def tool_result(client):
-    message = client.messages.create.call_args.kwargs["messages"][-1]
-    assert message["role"] == "user"
-    block, = message["content"]
-    assert block["type"] == "tool_result" and block["tool_use_id"] == "toolu_test"
-    result = json.loads(block["content"])
-    assert block["is_error"] == ("error" in result)
+def rejected_tool_result(reply, client):
+    assert client.messages.create.call_count == reply["claude"]["round_trips"] == 1
+    result, = [c["result"] for c in reply["trace"] if "error" in c["result"]]
     return result
 
 
@@ -163,33 +159,42 @@ def test_claude_returns_all_tool_results_across_message_rounds(monkeypatch):
     client = Mock()
     signals = tool_use("toolu_signals", "observed_signals", {})
     catalog = tool_use("toolu_scenarios", "list_scenarios", {})
-    decision = tool_use("toolu_decision", "judge_now", {"lead_months": 2})
+    card = tool_use("toolu_card", "get_evidence", {"ids": ["E-JP-023"]})
     ungrounded = "근거 없는 수요 증가 999999톤"
     client.messages.create.side_effect = [
         SimpleNamespace(content=[signals, catalog], stop_reason="tool_use"),
-        SimpleNamespace(content=[decision], stop_reason="tool_use"),
-        SimpleNamespace(content=[SimpleNamespace(type="text", text=ungrounded)], stop_reason="end_turn",
-                        model="served-test-model"),
+        SimpleNamespace(content=[card], stop_reason="tool_use"),
+        SimpleNamespace(content=[SimpleNamespace(type="text", text=ungrounded)],
+                        stop_reason="end_turn", model="served-test-model"),
     ]
-    reply = Conversation(provider="anthropic", client=client).ask(LEAD)
+    question = "여기에서 무엇이 보입니까?"
+    assert not Conversation().ask(question)["trace"]
+    reply = Conversation(provider="anthropic", client=client).ask(question)
     assert reply["provider"] == "anthropic" and not reply["note"]
     assert reply["model"] == "served-test-model"
     assert ungrounded not in reply["answer"]
-    assert client.messages.create.call_count == 3
-    request = client.messages.create.call_args.kwargs
+    assert client.messages.create.call_count == reply["claude"]["round_trips"] == 3
+    assert "E-JP-023" in reply["answer"] and agent_views.CLAUDE_ADDITIONAL not in reply["answer"]
+    request = client.messages.create.call_args_list[1].kwargs
     assert request["model"] == "configured-test-model"
     assert request["system"] and request["max_tokens"] > 0
-    assert request["tools"] == [
+    expected_tools = [
         {"name": s["name"], "description": s["description"], "input_schema": s["parameters"]}
         for s in tools.TOOL_SPECS
     ]
+    expected_tools[-1]["cache_control"] = {"type": "ephemeral"}
+    assert request["tools"] == expected_tools
+    assert request["system"][0]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in request["system"][1]
     messages = request["messages"]
-    assert [m["role"] for m in messages] == ["user", "assistant", "user", "assistant", "user"]
-    for message, calls in [(messages[2], [signals, catalog]), (messages[4], [decision])]:
-        assert [block["tool_use_id"] for block in message["content"]] == [call.id for call in calls]
-        for block, call in zip(message["content"], calls):
-            assert block["type"] == "tool_result" and block["is_error"] is False
-            assert json.loads(block["content"]) == tools.dispatch(call.name, call.input)
+    assert [m["role"] for m in messages] == ["user", "assistant", "user"]
+    blocks = messages[2]["content"]
+    assert [block["tool_use_id"] for block in blocks] == [signals.id, catalog.id]
+    for block, call in zip(blocks, [signals, catalog]):
+        assert block["type"] == "tool_result" and block["is_error"] is False
+        assert json.loads(block["content"]) == tools.dispatch(call.name, call.input)
+    last, = client.messages.create.call_args.kwargs["messages"][-1]["content"]
+    assert last["tool_use_id"] == card.id and json.loads(last["content"]) == tools.dispatch(card.name, card.input)
 
 
 def test_claude_explicit_model_overrides_configuration(monkeypatch):
@@ -233,8 +238,8 @@ def test_online_judge_with_omitted_changes_returns_only_current_decision(argumen
     assert reply["provider"] == "anthropic"
     assert "발주 판정은 **유지**" in reply["answer"] and "발주 판정은 **앞당김**" not in reply["answer"]
     assert judgment(reply)["args"] == {"lead_months": 2, "changes": CHANGES}
-    result = tool_result(chat.client)
-    assert result["decision"]["now"] == "유지"
+    assert chat.client.messages.create.call_count == 1
+    assert judgment(reply)["result"]["decision"]["now"] == "유지"
 
 
 @pytest.mark.parametrize("tool", ["run_forecast", "what_if"])
@@ -254,13 +259,13 @@ def test_online_forecast_gets_the_same_changes_as_the_judgment(tool):
     ("judge_replay", {"start": "2026-07", "end": "2026-09", "lead_months": 2}),
     ("judge_now", {"lead_months": 2, "changes": [{"param": "band_pct", "op": "set", "value": 10}]}),
 ])
-def test_online_incompatible_or_conflicting_call_returns_error_to_model(name, arguments):
+def test_online_incompatible_or_conflicting_call_records_error_without_a_second_round(name, arguments):
     chat = Conversation(provider="anthropic", model="test", client=model_requesting("judge_now", {"lead_months": 2}))
     chat.ask(LEAD)
     chat.client = model_requesting(name, arguments)
     reply = chat.ask(BAND)
     assert "발주 판정은 **유지**" in reply["answer"] and "발주 판정은 **앞당김**" not in reply["answer"]
-    result = tool_result(chat.client)
+    result = rejected_tool_result(reply, chat.client)
     assert "error" in result
 
 
@@ -269,7 +274,7 @@ def test_online_current_judgment_rejects_unrequested_past_month():
     reply = chat.ask("발주시차 두 달이면 지금 공급 준비를 앞당겨야 하나요?")
     calls = [t for t in reply["trace"] if t["tool"] == "judge_now"]
     assert [t["args"] for t in calls if "error" not in t["result"]] == [{"lead_months": 2}]
-    assert "error" in tool_result(chat.client)
+    assert "error" in rejected_tool_result(reply, chat.client)
     assert "112.7" in reply["answer"] and "104.4" not in reply["answer"]
 
 
@@ -280,6 +285,6 @@ def test_online_selected_scenario_rejects_other_forecast(tool):
     chat.client = model_requesting(tool, {"scenario_id": "A_demand_holds", **({"changes": []} if tool == "what_if" else {})})
     reply = chat.ask("그 시나리오의 생산 전망은?")
     assert "95.43" in reply["answer"] and "103.06" not in reply["answer"]
-    result = tool_result(chat.client)
+    result = rejected_tool_result(reply, chat.client)
     assert "error" in result and "시나리오" in result["error"]
     assert [t["args"]["scenario_id"] for t in reply["trace"] if "scenario_id" in t["args"] and "error" not in t["result"]] == ["B_fast_from_april"]

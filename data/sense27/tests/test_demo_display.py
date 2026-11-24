@@ -6,6 +6,7 @@ from urllib.parse import unquote
 
 from sense27 import agent_views, evidence, tools
 from sense27.agent_app import Conversation
+from sense27.judgment_comparison import judgment_comparison
 
 
 APP = Path(__file__).resolve().parents[1] / "ui" / "app.py"
@@ -110,6 +111,7 @@ def test_demo_preview_history_sidebar_and_reset(japan_app):
         assert ("사용자 가정" in text) == (question == QUESTIONS[1])
         assert text.count("| 112.7 |") == 4 and "반올림 전" in text
         assert "반대 근거" not in text and all(not e.proto.expanded for e in msg.expander)
+        assert not any(widget.label == "확인할 반대 근거" for widget in msg.selectbox)
         panel = next(e for e in msg.expander if "출처" in e.label)
         details = panel.markdown[0].value
         assert "발주시차를 적용한 세 달의 평균 생산지수로 판단하면 모든 시나리오의 발주 판정이 같습니다." in details
@@ -127,8 +129,21 @@ def test_demo_preview_history_sidebar_and_reset(japan_app):
     msg = app.chat_message[-1]
     assert re.findall(r"E-JP-\d+", msg.markdown[0].value) == ["E-JP-023", "E-JP-024"]
     assert msg.markdown[0].value.count("[원문](") == 2
-    panel = next(e for e in msg.expander if "출처" in e.label)
-    assert sum(c.value.startswith("E-JP-") for c in panel.caption) == 10
+    assert any(header.value == "반대 근거 살펴보기" for header in msg.subheader)
+    picker = next(widget for widget in msg.selectbox if widget.label == "확인할 반대 근거")
+    assert picker.value is None
+    outputs = [json.loads(element.value) if isinstance(element.value, str) else element.value for element in msg.json]
+    returned = next(record["출력"]["cards"] for record in outputs if record["도구"] == "search_evidence")
+    assert all(card["stance"] == "counter" for card in returned)
+    assert [re.match(r"E-[A-Z]+-\d+", label)[0] for label in picker.options] == [card["id"] for card in returned]
+    selected = returned[2]
+    picker.set_value(selected["id"]).run()
+    assert not app.exception
+    msg = app.chat_message[-1]
+    assert any(selected["claim_ko"] in re.sub(r"\\(.)", r"\1", m.value) for m in msg.markdown)
+    assert any(selected["period"] in re.sub(r"\\(.)", r"\1", c.value) for c in msg.caption)
+    sources = [c.value for c in msg.caption if c.value.startswith(selected["id"])]
+    assert len(sources) == 1 and selected["publisher"] in sources[0] and selected["url"] in unquote(sources[0])
     assert len(app.chat_message) == 2
     history = next(w for w in app.sidebar.selectbox if w.label == "대화 기록")
     history.set_value(0).run()
@@ -150,6 +165,107 @@ def test_index_display_keeps_decision_when_rounding_meets_threshold():
     assert body.count("| 110.0 | 유지 | 계산 기간에 없음 |") == len(result["scenarios"])
     assert "반올림 전" in body
     assert result["scenarios"][0]["window_index"] == 109.96
+
+
+def test_claude_counter_evidence_keeps_additional_tool_output_in_details(japan_app, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    client = Mock()
+    request = SimpleNamespace(type="tool_use", name="list_scenarios", input={}, id="extra-scenarios")
+    client.messages.create.side_effect = [
+        SimpleNamespace(model="served-opus", stop_reason="tool_use", content=[request]),
+        SimpleNamespace(model="served-opus", stop_reason="end_turn", content=[]),
+    ]
+    monkeypatch.setattr("anthropic.Anthropic", Mock(return_value=client))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only-placeholder")
+    app = japan_app
+    app.selectbox(key="sense27_response_mode").set_value("Claude").run()
+    message = ask(app, QUESTIONS[2])
+    calls = [json.loads(node.value) if isinstance(node.value, str) else node.value for node in message.json]
+    assert [call["도구"] for call in calls] == ["search_evidence", "list_scenarios"]
+    cards, catalog = calls[0]["출력"]["cards"], calls[1]["출력"]
+    assert re.findall(r"E-[A-Z]+-\d+", message.markdown[0].value) == [card["id"] for card in cards[:2]]
+    assert catalog["scenarios"][0]["label"] not in message.markdown[0].value
+    picker = next(widget for widget in message.selectbox if widget.label == "확인할 반대 근거")
+    extra = next(panel for panel in message.expander if panel.label == "추가 조회 결과와 출처")
+    assert not extra.proto.expanded
+    assert list(message).index(picker) < list(message).index(extra)
+    assert agent_views.render("list_scenarios", catalog) == extra.markdown[0].value.replace(r"\~", "~")
+    assert any("Claude API" in caption.value and "served-opus" in caption.value for caption in message.caption)
+
+    chosen = cards[2]
+    picker.set_value(chosen["id"]).run()
+    assert not app.exception and client.messages.create.call_count == 2
+    source = next(c.value for c in app.chat_message[-1].caption if c.value.startswith(chosen["id"]))
+    assert chosen["publisher"] in source and chosen["url"] in unquote(source)
+
+
+def test_followup_comparison_matches_both_decisions_and_history(japan_app):
+    app = japan_app
+    columns = ["항목", "직전 판정", "이번 판정"]
+
+    def comparison_tables(message):
+        return [frame.value for frame in message.dataframe if frame.value.columns.tolist() == columns]
+
+    first = ask(app, QUESTIONS[0])
+    assert not comparison_tables(first)
+    second = ask(app, QUESTIONS[1])
+    table, = comparison_tables(second)
+    assert any(header.value == "직전 판정과 비교" for header in second.subheader)
+    values = table.set_index("항목")
+    assert values.loc["판정 폭"].tolist() == ["10%", "15%"]
+    assert [float(value) for value in values.loc["앞당김 기준선"]] == [110, 115]
+    assert [float(value) for value in values.loc["3개월 평균 생산지수"]] == [112.7, 112.7]
+    assert values.loc["ABS 공급 준비"].tolist() == ["앞당김", "유지"]
+
+    assert not comparison_tables(ask(app, QUESTIONS[2]))
+    history = next(widget for widget in app.sidebar.selectbox if widget.label == "대화 기록")
+    history.set_value(0).run()
+    assert not comparison_tables(app.chat_message[-1])
+    next(widget for widget in app.sidebar.selectbox if widget.label == "대화 기록").set_value(1).run()
+    restored, = comparison_tables(app.chat_message[-1])
+    assert restored.equals(table)
+
+
+def test_comparison_stops_at_an_incompatible_snapshot_and_skips_evidence_turn():
+    conversation = Conversation()
+
+    def turn(question):
+        return {"question": question, "reply": conversation.ask(question)}
+
+    first = turn(QUESTIONS[0])
+    evidence_turn = turn(QUESTIONS[2])
+    changed = turn(QUESTIONS[1])
+    evidence_turn["reply"]["trace"].append(first["reply"]["trace"][0])
+    assert judgment_comparison([first, evidence_turn], 1) is None
+    assert judgment_comparison([first, evidence_turn, changed], 2)["previous_number"] == 0
+    assert judgment_comparison([first, changed, changed], 2) is None
+    historical = turn("2026년 5월 실적 기준으로 발주시차 2개월이면 지금 발주 판정은?")
+    historical_ask = next(call for call in historical["reply"]["trace"] if call["tool"] == "judge_now")
+    assert historical_ask["result"]["as_of"]["production"] == "2026-05"
+    assert judgment_comparison([first, historical, changed], 2) is None
+
+
+def test_lead_change_compares_matching_scenario_ids_in_different_order():
+    complete = [tools.judge_now(lead_months=lead) for lead in (3, 2)]
+    previous, current = complete
+    current["scenarios"].reverse()
+    turns = [{"reply": {"trace": [{"tool": "judge_now", "args": {"lead_months": result["lead_months"]},
+                                   "result": result}]}} for result in complete]
+    comparison = judgment_comparison(turns, 1)
+    rows = {row["항목"]: (row["직전 판정"], row["이번 판정"]) for row in comparison["rows"]}
+    assert rows["발주시차"] == ("3개월", "2개월")
+    periods = rows["대상 생산 기간"]
+    assert "2027-02" in periods[0] and "2027-04" in periods[0]
+    assert "2027-01" in periods[1] and "2027-03" in periods[1]
+    prior_indices = {s["id"]: s["window_index"] for s in previous["scenarios"]}
+    for scenario in current["scenarios"]:
+        assert rows[f"3개월 평균 생산지수 · {scenario['label']}"] == (
+            f"{prior_indices[scenario['id']]:.1f}", f"{scenario['window_index']:.1f}",
+        )
+    current["scenarios"].pop()
+    assert judgment_comparison(turns, 1) is None
 
 
 def test_tonnage_questions_show_readable_scenario_ranges_and_month_header(japan_app):

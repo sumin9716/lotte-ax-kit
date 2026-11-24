@@ -81,7 +81,9 @@ def _answer_tables(report, answer):
         rows = [r for r in cells[2:] if len(r) == len(cols)]
         if not rows or any(t["rows"] == rows for t in report["tables"]):
             continue
-        title = next((_plain(line) for line in reversed(lines[:start]) if line.strip()), "")
+        titles = {"축소 시작 발주월": "시나리오별 축소 시작 발주월", "현재 판별 상태": "가정별 판별 상태와 공표월"}
+        title = titles.get(cols[1]) if len(cols) > 1 else None
+        title = title or next((_plain(line) for line in reversed(lines[:start]) if line.strip()), "")
         if not title or len(title) > 80 or title.startswith("|"):
             title = "질문에서 조회한 상세 표"
         # Wide monthly output repeats the date column, preserving every unit and value.
@@ -157,11 +159,10 @@ def _provenance(report, calls, answer):
     return evidence_items
 
 
-def _judgment(report, call):
+def _judgment_conditions(call):
     r, args = call["result"], call.get("args", {})
-    action = r["decision"].get("now")
     lead = r.get("lead_months")
-    applied, missing = [], r.get("needs", [])
+    applied = []
     if lead is not None:
         applied.append(f"사용자 입력 발주시차 {lead}개월")
     rows = r.get("scenarios", [])
@@ -169,36 +170,44 @@ def _judgment(report, call):
         if None not in (band, high, low):
             changed = any(c.get("param") == "band_pct" for c in args.get("changes") or [])
             scope = "사용자 지정" if changed else "시나리오 기준"
-            applied.append(f"{scope} 판정 폭 {band:g}% · 앞당김 기준 {high:g} 이상 · 축소 기준 {low:g} 이하")
+            applied.append(f"{scope} 판정 폭 {band:.10g}% · 앞당김 기준 {high:.10g} 이상 · 축소 기준 {low:.10g} 이하")
     labels = {s["param"]: s["label"] for s in r.get("axes", [])}
     for change in args.get("changes") or []:
         param = change["param"]
         if param != "band_pct":
             applied.append(f"사용자 가정 · {labels.get(param, param)} · "
                            f"{_value(param, change['value'], change.get('op', 'set'))}")
-    if lead is not None and action and r.get("order_month"):
+    return applied
+
+
+def _judgment(report, call):
+    r = call["result"]
+    action = r["decision"].get("now")
+    lead = r.get("lead_months")
+    applied = _judgment_conditions(call)
+    if lead is not None and r.get("order_month"):
         start = series.shift(series.parse_ym(r["order_month"]), lead)
-        applied.append(f"대상 생산 기간 {series.ym(start)}~{series.ym(series.shift(start, 2))} · 세 달 평균 생산지수")
+        applied.append(f"발주월 {r['order_month']} · 대상 생산 기간 {series.ym(start)}~{series.ym(series.shift(start, 2))} · 세 달 평균 생산지수")
+        applied.append(agent_views.INDEX_DISPLAY_NOTE)
     _section(report, "적용한 발주 조건", applied)
     _table(report, "시나리오별 발주 판단", ["시나리오", "평균지수", "준비 판단", "축소 시작 발주월"],
            [[s["label"], f"{s['window_index']:.1f}" if s.get("window_index") is not None else "계산 불가",
-             s.get("action_now") or "보류", s.get("reduce_order_from") or
-             ("계산 기간에 없음" if s.get("reduce_checked_until") else "계산 불가")] for s in rows])
+             s.get("action_now") or "판정 보류", s.get("reduce_order_from") or
+             ("계산 기간에 없음" if s.get("reduce_checked_until") else "계산 불가")] for s in r.get("scenarios", [])])
     axes = r.get("axes", [])
     unavailable = [a for a in axes if a.get("status") == "구분 불가"]
     if unavailable:
         _section(report, "추가 실적으로 확인할 가정",
                  [f"{a['label']} · 첫 비교 가능 공표월 {a['distinguishable_from']}" if a.get("distinguishable_from")
                   else f"{a['label']} · 비교 가능한 공표월 미확인" for a in unavailable])
-    if not action or missing:
-        report["actions"] = ["발주 판단에 필요한 입력과 관측 기간을 확인한 뒤 다시 계산합니다."]
+    if not action or r.get("needs"):
         return
     report["decision"] = _plain(action)
     actions = {
         "앞당김": "구매 담당은 공급사와 납기 단축 가능일 및 가용 생산 슬롯을 확인합니다.",
         "유지": "구매 담당은 기존 발주 일정을 기준으로 미입고 잔량과 계획 재고를 대조합니다.",
         "축소": "구매 담당은 감량 가능 물량과 계약상 변경 기한을 확인합니다.",
-        "갈림": "구매 담당은 시나리오별 판정이 갈리는 조건을 비교하고 발주 확정 시점을 정합니다.",
+        "갈림": "판정이 갈린 조건과 실제 조달 시차를 확인합니다.",
     }
     report["actions"] = [actions.get(action, "구매 담당은 시나리오별 결과를 확인합니다."),
                          "수량 확정 전 대상 기종의 부품명세, 주문 잔량과 실제 조달 시차를 내부 자료로 확인합니다."]
@@ -241,8 +250,6 @@ def _projections(report, calls):
     _table(report, "생산 전망에 적용한 가정", ["항목", "적용값", "구분", "적용 경로"],
            [[label, value, typ, "전체 경로" if len(names) > 1 and set(selected) == names else ", ".join(dict.fromkeys(selected))]
             for (label, value, typ), selected in assumptions.items()])
-    report["actions"] = ["생산 경로별로 준비해야 할 기간을 비교합니다.",
-                         "발주 판단이 필요하면 실제 소재 발주시차를 입력해 공급 준비 판정을 별도로 계산합니다."]
 
 
 def build_report(question, reply, model=None):
@@ -258,7 +265,7 @@ def build_report(question, reply, model=None):
     report = {"title": "구매 검토 보고서", "question": _plain(question), "as_of": "", "provider": provenance,
               "summary": summary, "decision": "", "actions": [], "sections": [], "tables": [], "sources": []}
     calls = [c for c in reply.get("trace") or [] if isinstance(c, dict) and isinstance(c.get("result"), dict)
-             and not c["result"].get("error") and not c["result"].get("not_implemented")]
+             and not c.get("trace_only") and not c["result"].get("error") and not c["result"].get("not_implemented")]
     dates = []
     for call in calls:
         result = call["result"].get("after", call["result"])
@@ -276,8 +283,25 @@ def build_report(question, reply, model=None):
     evidence_items = _provenance(report, calls, raw_answer)
     judge = next((c for c in calls if c["tool"] == "judge_now" and "decision" in c["result"]), None)
     runs = [c for c in calls if c["tool"] in ("compare_scenarios", "run_forecast", "what_if")]
-    if judge and (not runs or "발주 판정" in raw_answer):
+    judgment_view = reply.get("judgment_view")
+    if judge and "judgment_view" not in reply:
+        # 이전 대화 기록은 당시 답변에 실제로 실린 판정표와 대조한다.
+        r = judge["result"]
+        changes = judge.get("args", {}).get("changes", [])
+        if r.get("lead_months") is not None and agent_views.judge_overview(r, changes=changes) in raw_answer:
+            judgment_view = "order"
+        elif not runs:
+            judgment_view = "reduction" if agent_views.reduction_schedule(r) in raw_answer else "detail"
+    if judge and judgment_view == "order":
         _judgment(report, judge)
+    elif judge and judgment_view:
+        # 시작월·판별 상태·축소 검사 범위는 화면에서 설명한 행과 문장을 그대로 보존한다.
+        raw_answer = reply.get("preview") or raw_answer.partition("\n\n반대 근거\n\n")[0]
+        detail_titles = {"rebound": "시나리오별 반동 시작과 점검 시점", "reduction": "축소 시작 발주월과 검사 범위",
+                         "fit": "시나리오 판별 조건"}
+        _section(report, detail_titles.get(judgment_view, "질문에 대한 세부 내용"), _paragraphs(raw_answer)[1:])
+        if judgment_view == "reduction":
+            _section(report, "축소 시점 검사에 적용한 조건", _judgment_conditions(judge))
     elif runs:
         _projections(report, runs)
         if any(c.get("args", {}).get("kg_per_unit") is not None for c in runs):
@@ -286,7 +310,6 @@ def build_report(question, reply, model=None):
     else:
         if any(c["tool"] == "observed_signals" for c in calls):
             _section(report, "관측한 시장 신호", paragraphs[1:4])
-            report["actions"] = ["생산·판매·재고 통계의 기준월을 대조하고, 다음 공표 때 같은 지표의 변화를 확인합니다."]
         elif any(c["tool"] == "judge_replay" for c in calls):
             replay = next(c for c in calls if c["tool"] == "judge_replay")
             steps = replay["result"].get("steps", [])
@@ -294,13 +317,6 @@ def build_report(question, reply, model=None):
                    [[s['as_of'], s['order_month'], str(s['production_index']), s.get('decision') or '보류'] for s in steps])
             if steps:
                 report["as_of"] = f"과거 실적 {steps[0]['as_of']}~{steps[-1]['as_of']}"
-            report["actions"] = ["재생 결과의 발주월과 당시 생산 실적 귀속월을 대조합니다."]
-        elif report["sources"]:
-            report["actions"] = ["인용한 원문의 기간과 집계 범위를 대조한 뒤 구매 검토에 반영합니다."]
-        elif not calls:
-            report["actions"] = ["답변에 안내된 분석 범위와 입력 조건을 확인합니다."]
-        else:
-            report["actions"] = ["조회한 조건과 기간을 확인한 뒤 필요한 구매 판단을 별도로 요청합니다."]
         # Preserve a dated or tabulated answer that does not have a dedicated report view.
         if not (report["tables"] or any(c["tool"] == "observed_signals" for c in calls)):
             claims = {c.get("claim_ko") for call in calls for c in call["result"].get("cards", [])}

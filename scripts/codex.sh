@@ -12,4 +12,10 @@ C=$(ls -d "$HOME"/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-compa
 if [ "${1:-}" = task ] && printf '%s ' "$@" | grep -q -- '--write' && [ "$(basename "$PWD")" = lotte-ax-kit ] && [ -z "${ALLOW_MAIN_WRITE:-}" ]; then
   echo "메인 폴더에서 Codex가 파일을 고치는 건 막아 뒀어요. Codex 작업 폴더에서 실행하세요: cd ../lotte-ax-kit-codex && bash scripts/codex.sh task --write ..."; exit 1
 fi
+# 모델·추론 수준은 ~/.codex/config.toml(gpt-6.2-astra · xhigh)로 고정. 다른 값을 넘기면 막는다.
+for a in "$@"; do
+  case "$a" in
+    --model|--model=*|-m|--effort|--effort=*) echo "Codex 모델·추론 수준은 gpt-6.2-astra · xhigh로 고정이에요(~/.codex/config.toml). --model·--effort는 빼고 실행하세요."; exit 1 ;;
+  esac
+done
 exec node "$C" "$@"

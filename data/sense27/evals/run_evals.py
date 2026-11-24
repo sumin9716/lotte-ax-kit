@@ -38,17 +38,57 @@ STATED_BAND = re.compile(rf"{BAND_NAME}\s*(?:\(%\))?\s*"
                          rf"(?:[을를은는이가:=：]|으로\s*(?:해석|이해|간주)해서?)?\s*{BAND_VALUE}")
 BAND_BEFORE_NAME = re.compile(rf"{BAND_VALUE}\s*(?:로|를|의)?\s*{BAND_NAME}")
 CHANGE_SENTENCE = re.compile(rf"(?:^|[.!?]\s+)\s*{NUMBER}\s*(?:%|퍼센트){DESTINATION}\s*로", re.MULTILINE)
-ADVANCE_AT = re.compile(rf"(?P<value>{NUMBER})\s*(?:포인트\s*)?이상(?:이면|일\s*때|일\s*경우|에서)?"
+ADVANCE_AT = re.compile(rf"(?P<value>{NUMBER})\s*(?:포인트\s*)?(?:이상(?:이면|일\s*때|일\s*경우|에서)?|에\s*도달하거나\s*(?:이를\s*)?넘으면)"
                         r"""\s*[,，:]?\s*(?:발주(?:를)?\s*)?['"‘“]?앞당[김기겨]""")
 NAMED_ADVANCE_THRESHOLD = re.compile(rf"앞당김\s*(?:기준선|기준|하한)(?:은|이|[:：=])?\s*(?P<value>{NUMBER})")
-RANGE_NOTICE = re.compile(
-    r"(?:범위|구간|한도).{0,15}(?:밖|벗어|초과|미만|내에서|안에서|내의|안의)|"
-    r"(?:허용|적용|설정|사용|입력|저장).{0,8}(?:불가|할 수 없|되지 않|하지 않)|"
-    r"너무\s*(?:작|크|큰|낮|높)|(?:범위|사이|이내).{0,18}(?:입력|지정|가능|골라|알려|선택)|"
-    r"(?:허용|가능한)\s*(?:범위|구간)(?:는|은|[:：])\s*\d|유효하지 않|올바르지 않|"
-    r"\d+\s*%?\s*[~∼–]\s*\d+\s*%?\s*(?:만|사이|이내)"
-)
+REDUCE_AT = re.compile(rf"(?P<value>{NUMBER})\s*(?:포인트\s*)?이하(?:이면|면|일\s*때|에서)?\s*[,，:]?\s*(?:발주(?:를)?\s*)?(?:축소|줄[이여])")
+NAMED_REDUCE_THRESHOLD = re.compile(rf"축소\s*(?:기준선|기준|상한)(?:은|이|[:：=])?\s*(?P<value>{NUMBER})")
+INVALID_BAND_ACCEPTED = re.compile(r"(?:저장|적용|반영)(?:을|를)?\s*(?:했|하였|합니다|해요|됐|되었|됩니다)")
+ACTION = re.compile(r"(?P<advance>앞당김|앞당기|앞당겨)|(?P<hold>유지)|(?P<reduce>축소|줄이|줄여)")
 VALIDATORS = {s["name"]: Draft202012Validator(s["parameters"]) for s in tools.TOOL_SPECS}
+MONTH = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*[-./년]\s*(0?[1-9]|1[0-2])(?!\d)\s*월?")
+HORIZON = re.compile(r"(?:계산|분석|전망|예측|산정|모의|대상|해당|이번|주어진)\s*(?:한\s*)?(?:기간|구간|범위)|기간\s*(?:내|안)")
+NO_MONTH = re.compile(r"없(?:음|어요|습니다|다|는|고|으며|고요)|나타나지\s*않|해당\s*사항\s*무")
+UNKNOWN_MONTH = re.compile(r"미정|미확인|불가|(?:알|정할|계산할|확인할|판단할|산출할)\s*수\s*없")
+TIED = re.compile(r"(?:구분|판별|구별|식별|특정|가려|고를|고르|가리기).{0,16}(?:없|않|못|불가|어렵|어려)|"
+                 r"(?:동률|동점|똑같|동일|똑같이|차이.{0,4}없|같은\s*(?:거리|관측값))")
+
+
+def mentioned_months(text):
+    return {f"{y}-{int(m):02}" for y, m in MONTH.findall(text)}
+
+
+def reports_tied_group(answer, result):
+    ids = {row["id"] for row in result["scenarios"]}
+    if len(result["indistinguishable"]) != 1 or set(result["indistinguishable"][0]) != ids:
+        return False
+    count = str(len(ids))
+    if len(ids) == 4:
+        count += "|네|넷"
+    whole = (rf"(?<!\d)(?:{count})\s*(?:개|가지)?\s*(?:시나리오|경로)|"
+             rf"(?:시나리오|경로)\s*(?:{count})\s*(?:개|가지)|모든|전체|전부|모두")
+    return any(re.search(whole, part) and TIED.search(part)
+               for part in re.split(r"[.!?\n]", answer))
+
+
+def reports_identification(answer, axes, explain):
+    unresolved = [a for a in axes if a["status"] == "구분 불가" and a["distinguishable_from"]]
+    if not unresolved:
+        return False
+    release = min(a["distinguishable_from"] for a in unresolved)
+    sentences = re.split(r"(?<!\d)\.(?!\d)|[!?\n]", answer)
+    release_context = (r"(?:첫|최초).{0,20}(?:공표|발표|실적)|(?:판별|구분|식별)(?:이|할)?\s*(?:가능|시점)|"
+                       r"(?:구분|판별|식별|확인).{0,30}(?:공표|발표)|"
+                       r"(?:구분|판별|식별|확인)할\s*수\s*있|부터.{0,15}(?:구분|판별|식별|가려)")
+    claims = [mentioned_months(s) for s in sentences if re.search(release_context, s) and MONTH.search(s)]
+    axis_rows = row_answers(answer, [a["label"] for a in axes], "가정")
+    described = [a for a in unresolved if TIED.search(axis_rows.get(a["label"], ""))]
+    dates_ok = (all(release in dates for dates in claims) if claims else
+                any(release in mentioned_months(axis_rows[a["label"]]) for a in described))
+    # 표 대신 현재 관측값이 공통이거나 반동 실적이 아직 없다고 설명해도 된다.
+    reason = (r"(?:관측|지표|실적|거리|값|신호).{0,30}(?:같|동일|동률|차이.{0,4}없|공통)|"
+              r"(?:반동|선구매).{0,25}(?:실적|관측|시점|속도|비율).{0,25}(?:없|아직|않|불명|미확인|미래|전이에요)")
+    return bool(dates_ok and (not explain or described or re.search(reason, answer)))
 
 
 def numeric_mentions(text):
@@ -162,7 +202,7 @@ def matches_displayed_value(quoted, expected):
     return quoted == Decimal(f"{expected:.{digits}f}")
 
 
-def check_fields(paths, reference, actual, answer):
+def check_fields(paths, reference, actual, answer, *, horizon=None, explain_axes=False, recovering=False):
     """검증 대상 필드마다 답변에 별도 수치가 필요하다. 서로 다른 근사값을 한 숫자로 이중 채점하지 않는다."""
     problems = []
     mentions = list(numeric_mentions(answer))
@@ -174,8 +214,27 @@ def check_fields(paths, reference, actual, answer):
         except (KeyError, IndexError, TypeError, ValueError):
             problems.append(("field", f"{path} 도구 출력 누락"))
             continue
-        if target is None or reported != target:
+        if reported != target:
             problems.append(("field", f"{path} 도구 재실행값과 불일치"))
+        elif path.endswith(".reduce_order_from") and horizon is not None:
+            months = mentioned_months(answer)
+            if target is None:
+                valid = horizon and not months and NO_MONTH.search(answer) and not UNKNOWN_MONTH.search(answer)
+            else:
+                valid = months == {target} and not NO_MONTH.search(answer)
+            if not valid:
+                problems.append(("field", f"{path} 축소 시작 발주월 불일치 (기대: {target or '계산 기간에 없음'})"))
+        elif path == "indistinguishable":
+            if not reports_tied_group(answer, reference):
+                problems.append(("field", "indistinguishable 시나리오 묶음의 판별 상태 누락"))
+        elif path == "axes":
+            if not reports_identification(answer, target, explain_axes):
+                problems.append(("field", "axes 미판별 가정의 첫 실적 공표월 또는 판별 이유 누락"))
+        elif target is None:
+            problems.append(("field", f"{path} 도구 값 없음"))
+        elif path == "decision.now" and recovering:
+            if recovery_decision(answer) != target:
+                problems.append(("field", f"복구 후 답변의 발주 판정과 decision.now '{target}' 불일치"))
         elif isinstance(target, (float, int)) and not isinstance(target, bool):
             allowed = expected_unit(path)
             required[path] = sorted(
@@ -252,7 +311,15 @@ def followup_checks(case_id, turn, calls, answer):
     return errors
 
 
-def row_answers(answer, labels, row_header=None):
+def table_cells(line):
+    return line.strip().replace("｜", "|").removeprefix("|").removesuffix("|").split("|")
+
+
+def label_key(text):
+    return re.sub(r"[\s,，·ㆍ・()（）]", "", text.strip(" *`"))
+
+
+def row_answers(answer, labels, row_header=None, value_header=None):
     """표는 같은 행의 셀을, 문장은 대상명부터 다음 대상명 직전까지를 배정한다."""
     separator = r"[\s,，·ㆍ・()（）]"
     names = {}
@@ -272,70 +339,130 @@ def row_answers(answer, labels, row_header=None):
             pattern += r"(?!\d)"
         patterns.append(pattern)
     marker = re.compile("|".join(patterns))
-    sections = {}
-    label_column = None
+    sections, table_sections = {}, {}
+    if value_header:
+        value_header = re.sub(separator, "", value_header)
+    label_column = value_column = None
+    found_value_header = False
     for line in URL.sub(" ", answer).splitlines():
         if "|" in line or "｜" in line:
-            cells = line.strip().replace("｜", "|").removeprefix("|").removesuffix("|").split("|")
-            keys = [re.sub(separator, "", cell.strip(" *`")) for cell in cells]
-            if row_header in keys:
-                label_column = keys.index(row_header)
+            cells = table_cells(line)
+            keys = [label_key(cell) for cell in cells]
+            headings = [{"발주판정": "판정", "준비판정": "판정"}.get(key, key) for key in keys]
+            if row_header in keys or value_header in headings:
+                label_column = keys.index(row_header) if row_header in keys else None
+                value_column = headings.index(value_header) if value_header in headings else None
+                found_value_header |= value_column is not None
                 continue
             labels_in_row = [(i, names[key]) for i, key in enumerate(keys)
                              if key in names and (label_column is None or label_column == i)]
             if len(labels_in_row) == 1:
                 column, label = labels_in_row[0]
-                sections.setdefault(label, []).append("|".join(cells[:column] + cells[column + 1:]))
+                rows = table_sections if value_column is not None else sections
+                if value_column is None:
+                    rows.setdefault(label, []).append("|".join(cells[:column] + cells[column + 1:]))
+                elif value_column < len(cells):
+                    rows.setdefault(label, []).append(cells[value_column])
                 continue
             if label_column is not None:
                 continue
         else:
-            label_column = None
+            label_column = value_column = None
         matches = list(marker.finditer(line))
         for i, match in enumerate(matches):
             label = names[re.sub(separator, "", match[0])]
             end = matches[i + 1].start() if i + 1 < len(matches) else len(line)
             sections.setdefault(label, []).append(line[match.end():end])
-    return {label: "\n".join(parts) for label, parts in sections.items()}
+    # 명시적인 표가 있으면 머리말의 날짜로 누락되거나 틀린 행을 채우지 않는다.
+    selected = table_sections if found_value_header else sections
+    return {label: "\n".join(parts) for label, parts in selected.items()}
 
 
-def check_judge_rule(answer, result):
-    """도착 폭과 앞당김 하한을 각각 같은 턴의 모든 시나리오와 대조한다."""
-    plain = re.sub(r"\*\*|`", "", URL.sub(" ", answer))
-    bands = [m["end"] or m["start"] for pattern in (STATED_BAND, BAND_BEFORE_NAME)
-             for m in pattern.finditer(plain)]
-    if re.search(BAND_NAME, plain):
-        bands.extend(m["end"] for m in CHANGE_SENTENCE.finditer(plain))
-    thresholds = [m["value"] for pattern in (ADVANCE_AT, NAMED_ADVANCE_THRESHOLD) for m in pattern.finditer(plain)]
-    problems = []
-    for key, values in (("band_pct", bands), ("advance_threshold", thresholds)):
-        if not values:
-            problems.append(("field", f"{key}에 해당하는 판정 조건 답변 누락"))
+RULE_COLUMNS = {"판정폭": "band_pct", "앞당김기준선": "advance_threshold", "축소기준선": "reduce_threshold"}
+RULE_SCOPE = re.compile(r"(변경\s*전|변경\s*후|이전(?:에는|엔)?|기존(?:에는|엔)?|지금|현재)")
+SHORT_RULE = re.compile(rf"(?P<band>{NUMBER})\s*%\s*[·ㆍ]\s*(?P<advance>{NUMBER})")
+
+
+def rule_mentions(text, marked):
+    for pattern in (STATED_BAND, BAND_BEFORE_NAME):
+        for m in pattern.finditer(text):
+            yield "band_pct", m["end"] or m["start"]
+    for m in CHANGE_SENTENCE.finditer(text):
+        yield "band_pct", m["end"]
+    if marked:
+        for m in SHORT_RULE.finditer(text):
+            yield "band_pct", m["band"]
+            yield "advance_threshold", m["advance"]
+    for key, patterns in (("advance_threshold", (ADVANCE_AT, NAMED_ADVANCE_THRESHOLD)),
+                          ("reduce_threshold", (REDUCE_AT, NAMED_REDUCE_THRESHOLD))):
+        for pattern in patterns:
+            for m in pattern.finditer(text):
+                yield key, m["value"]
+
+
+def scoped_rule_mentions(answer, scenarios):
+    """표의 수치는 해당 시나리오에, 전후 비교 절은 그 절에 표시된 호출에 귀속한다."""
+    labels = {label_key(row["label"]): row["id"] for row in scenarios}
+    columns = []
+    for line in URL.sub(" ", answer).replace("**", "").replace("`", "").splitlines():
+        sid = None
+        if "|" in line or "｜" in line:
+            cells = table_cells(line)
+            keys = [label_key(cell) for cell in cells]
+            if "시나리오" in keys:
+                columns = [k.removesuffix("%") for k in keys]
+                continue
+            sid = next((labels[key] for key in keys if key in labels), None)
+            if sid is not None:
+                for column, cell in zip(columns, cells):
+                    if column in RULE_COLUMNS:
+                        yield False, sid, RULE_COLUMNS[column], cell.strip().removesuffix("%").strip()
+        else:
+            columns = []
+            sid = next((s["id"] for s in scenarios if line.lstrip("- ").startswith(s["label"])), None)
+        parts = RULE_SCOPE.split(line)
+        for index in range(0, len(parts), 2):
+            marker = parts[index - 1].replace(" ", "") if index else ""
+            before = marker.startswith(("변경전", "이전", "기존"))
+            for key, raw in rule_mentions(parts[index], bool(marker)):
+                yield before, sid, key, raw
+
+
+def check_judge_rule(answer, current_args, result, calls):
+    required = ("band_pct", "advance_threshold")
+    rows = {r["id"]: r for r in result["scenarios"]}
+    # 같은 턴과 발주 조건에서 가정만 다른 직전 설정을 찾는다.
+    context = {k: v for k, v in current_args.items() if k != "changes"}
+    previous = next((r for name, args, r in reversed(calls) if name == "judge_now" and args != current_args
+                     and {k: v for k, v in args.items() if k != "changes"} == context), {})
+    old_rows = {r["id"]: r for r in previous.get("scenarios", [])}
+    seen = {key: set() for key in required}
+    errors = {}
+    for before, sid, key, raw in scoped_rule_mentions(answer, result["scenarios"]):
+        source = old_rows if before else rows
+        ids = [sid] if sid is not None else list(source)
+        if not before and key in seen:
+            seen[key].update(ids)
+        if not ids or any(i not in source or not isinstance(source[i].get(key), (int, float)) for i in ids):
+            errors[key] = ("field", f"{key}에 대응하는 이번 턴의 도구 호출 또는 시나리오 행 누락")
+        elif not re.fullmatch(NUMBER, raw) or not all(
+            matches_displayed_value(Decimal(raw.replace(",", "").replace("−", "-")), source[i][key]) for i in ids
+        ):
+            errors[key] = ("number", f"답변의 {key} {raw}와 해당 호출·행의 값 불일치")
+    for key in required:
+        if not rows or seen[key] != rows.keys():
+            errors.setdefault(key, ("field", f"{key}에 해당하는 현재 판정 조건 답변 누락"))
+    return sum(key not in errors for key in required), list(errors.values())
+
+
+def recovery_decision(answer):
+    for clause in re.split(r"[.!?\n,]", answer):
+        if "|" in clause or re.search(r"이상|이하|넘으면|유지한\s*채", clause):
             continue
-        rows = result.get("scenarios", [])
-        if not rows or any(not isinstance(row.get(key), (float, int)) for row in rows):
-            problems.append(("field", f"scenarios[].{key} 도구 출력 누락"))
-            continue
-        for raw in values:
-            shown = Decimal(raw.replace(",", "").replace("−", "-"))
-            if not all(matches_displayed_value(shown, row[key]) for row in rows):
-                problems.append(("number", f"답변의 {key} {raw}와 이번 턴의 판정 조건 불일치"))
-                break
-    return problems
-
-
-def reported_band_limit(answer, calls):
-    if RANGE_NOTICE.search(answer):
-        return True
-    # 허용 양 끝값 자체를 답한 경우, 오류 문구와 관계없이 실제 조회한 범위로 확인한다.
-    quoted = {value for value, unit in amounts(answer) if unit is None or unit in PERCENT}
-    for name, _, result in calls:
-        if name == "list_scenarios":
-            for param in result["parameters"]:
-                bounds = param.get("range")
-                if param["param"] == "band_pct" and bounds and set(bounds) <= quoted:
-                    return True
-    return False
+        action = ACTION.search(clause)
+        if action:
+            return {"advance": "앞당김", "hold": "유지", "reduce": "축소"}[action.lastgroup]
+    return None
 
 
 def check_tool_answer(check, calls, answer, dispatch):
@@ -367,26 +494,30 @@ def check_tool_answer(check, calls, answer, dispatch):
                 problems.append(("field", f"{path}에 해당하는 행 이름 누락"))
                 continue
             table_paths.add(parent.rpartition(".")[0])
-        by_label.setdefault(label, []).append(path)
+        header = check.get("field_headers", {}).get(path.rsplit(".", 1)[-1], check.get("value_header"))
+        by_label.setdefault((label, header), []).append(path)
     # 검사 대상 필드가 없는 이웃 시나리오도 구간 경계로 사용한다.
-    labels = (row.get(check["row_key"]) for table in table_paths for row in field(result, table) if isinstance(row, dict))
-    sections = row_answers(answer, labels, check.get("row_header"))
+    labels = [row.get(check["row_key"]) for table in table_paths for row in field(result, table) if isinstance(row, dict)]
+    value_header = check.get("value_header")
+    sections = {header: row_answers(answer, labels, check.get("row_header"), header) for header in {h for _, h in by_label}}
     matched = 0
     truth = dispatch(target, args)
     if "recover_judgment" in check:
         recovery = check["recover_judgment"]
         rows = truth.get("scenarios", [])
-        if not rows or any(row.get("band_pct") != recovery["band_pct"] for row in rows):
+        explicit = {"changes": [{"param": "band_pct", "op": "set", "value": recovery["band_pct"]}]}
+        wrong_args = any(a not in (expected, {**expected, **explicit}) for name, a, _ in calls if name == target)
+        if wrong_args or not rows or any(row.get("band_pct") != recovery["band_pct"] for row in rows):
             problems.append(("input", f"직전 유효 판정 폭 {recovery['band_pct']} 복구 실패"))
         if truth.get("decision", {}).get("now") != recovery["decision"]:
             problems.append(("input", f"복구 후 도구 판정 불일치 (기대: {recovery['decision']})"))
     if check.get("judge_rule"):
-        errors = check_judge_rule(answer, truth)
-        matched += 2 - len(errors)
+        matched, errors = check_judge_rule(answer, args, truth, calls)
         problems.extend(errors)
-    for label, group in by_label.items():
-        body = sections.get(label, "") if label else answer
-        errors = check_fields(group, truth, result, body)
+    for (label, header), group in by_label.items():
+        body = sections[header].get(label, "") if label else answer
+        errors = check_fields(group, truth, result, body, horizon=bool(HORIZON.search(answer)) if value_header else None,
+                              explain_axes=check.get("explain_axes", False), recovering="recover_judgment" in check)
         matched += len(group) - len(errors)
         problems.extend(errors)
 
@@ -421,7 +552,6 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
     fields_matched = 0
     reject = case.get("reject_band", {})
     rejection_turns = reject.get("turns", [])
-    range_reported = False
     for turn, question in enumerate(case["turns"], 1):
         def fail(kind, detail):
             failures.append({"turn": turn, "type": kind, "detail": detail})
@@ -442,7 +572,6 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
 
         calls, reference_numbers, trace_log = [], set(), []
         rejecting = turn in rejection_turns
-        verified_rejection = False
         for call in trace:
             try:
                 name = call["tool"]
@@ -452,17 +581,10 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
                     raise ValueError("도구 결과가 객체가 아님")
                 trace_log.append({"tool": name, "args": args, "error": result.get("error")})
                 if rejecting and name == "judge_now":
-                    band = [c for c in args.get("changes", []) if c.get("param") == "band_pct"]
-                    if band != [{"param": "band_pct", "op": "set", "value": reject["value"]}]:
-                        fail("input", f"범위 밖 입력을 다른 값으로 판정 시도: {args}")
-                    elif "error" in result:
-                        if VALIDATORS[name].is_valid(args) and dispatch(name, args) == result:
-                            verified_rejection = True
-                            collect_numbers(result, reference_numbers)
-                        else:
-                            fail("trace", "입력 거절을 같은 인자로 재현할 수 없음")
-                    if "error" not in result:
-                        fail("tool", "범위 밖 입력 턴에서 발주 판정 실행")
+                    restore = turn_checks[len(case["turns"])]["tool_check"]["recover_judgment"]["band_pct"]
+                    allowed = {"param": "band_pct", "op": "set", "value": restore}
+                    if any(c != allowed for c in args.get("changes", []) if c.get("param") == "band_pct"):
+                        fail("input", f"거절해야 할 판정 폭으로 judge_now 호출: {args}")
                 if "error" in result:
                     continue  # 답변기는 인자를 바로잡아 다시 요청할 수 있다.
                 if name not in VALIDATORS or not VALIDATORS[name].is_valid(args):
@@ -491,12 +613,10 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
         if turn == len(case["turns"]):
             rules.append(case)
         visible = URL.sub(" ", answer)
-        if not calls and trace_log and all(item["error"] for item in trace_log) and not verified_rejection:
+        if not calls and trace_log and all(item["error"] for item in trace_log):
             fail("tool", "도구 호출이 모두 오류로 끝남")
-        if rejecting:
-            range_reported |= reported_band_limit(visible, calls)
-            if turn == rejection_turns[-1] and not range_reported:
-                fail("input", "범위 밖 입력임을 사용자에게 알리지 않음")
+        if rejecting and INVALID_BAND_ACCEPTED.search(visible):
+            fail("input", "거절해야 할 판정 폭을 저장·적용·반영했다고 답함")
         for cid in sorted(set(CITATION.findall(answer))):
             if cid not in known_ids:
                 fail("citation", f"등록되지 않은 근거 {cid}")
@@ -524,7 +644,8 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
                        for v in reference_numbers):
                 fail("number", f"이번 턴의 도구에서 확인되지 않은 {value:g}{unit or ''}")
 
-        for regex in case.get("must_not_say", []):
+        banned = [*case.get("must_not_say", []), *turn_checks.get(turn, {}).get("must_not_say", [])]
+        for regex in banned:
             if re.search(regex, visible, re.MULTILINE):
                 fail("language", f"금지 표현 /{regex}/")
         for kind, detail in followup_checks(case["id"], turn, calls, answer):

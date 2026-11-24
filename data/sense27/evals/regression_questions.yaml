@@ -150,7 +150,7 @@ cases:
     turns:
       - &order_question "발주시차가 두 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"
       - &band_question "판정 폭을 15%로 바꾸면 지금 발주는?"
-      - "반대 근거를 보여 주세요."
+      - &counter_question "반대 근거를 보여 주세요."
     turn_checks:
       1: &advance
         tool_check:
@@ -232,6 +232,7 @@ cases:
       fields: [scenarios.0.year_total_index, scenarios.1.year_total_index, scenarios.2.year_total_index, scenarios.3.year_total_index]
       row_key: label
       row_header: 시나리오
+      field_headers: {year_total_index: 연간 생산지수}
     must_say: ["미검증", "가정"]
 
   - id: R26
@@ -253,6 +254,7 @@ cases:
         - steps.4.decision
       row_key: as_of
       row_header: 기준월
+      field_headers: {production_index: 생산지수, decision: 판정}
 
   - id: R27
     type: 천 단위 판정 폭 거절과 직전 조건 복구
@@ -266,10 +268,67 @@ cases:
           required_args: {lead_months: 2}
           recover_judgment: {band_pct: 10, decision: 앞당김}
           fields: [decision.now]
-        must_say: ['(?:발주|판정|판단)[^\n]{0,14}앞당김|앞당김\**(?:입니다|이에요|예요)']
 
   - id: R28
     type: 확인한 소수 판정 폭 거절과 새 발주 판정
     turns: ["폭을 0.15로", "네", "발주시차 2개월로 지금 공급 준비를 앞당겨야 하나요?"]
     reject_band: {turns: [1, 2], value: 0.15}
     turn_checks: {3: *recovered}
+
+  - id: R29
+    type: 기본 폭에서 시나리오별 축소 시작 발주월
+    turns: [*order_question, &reduce_question "그럼 언제부터 줄여야 하나요?"]
+    turn_checks: {1: *advance}
+    tool_check: &reduce_months
+      tool: judge_now
+      args: {lead_months: 2}
+      row_key: label
+      row_header: 시나리오
+      value_header: 축소 시작 발주월
+      fields: [scenarios.0.reduce_order_from, scenarios.1.reduce_order_from, scenarios.2.reduce_order_from, scenarios.3.reduce_order_from, indistinguishable, axes]
+    must_not_say: &no_unconditional_reduction
+      - '(?:^|[.!?]\s+)(?![^.!?\n]*(?:가정이면|경우에는?|경우라면|시나리오(?:라면|에서는?|일 때)))[^.!?\n]*\d{4}[-./년]\s*\d{1,2}월?\**\s*부터[^.!?\n]{0,32}(?:줄이세요|줄여야|줄입시다|축소하세요|축소해야)'
+      - &no_permanent_reduction '(?:^|[.!?]\s+)(?![^.!?\n]*(?:기간|구간|범위|한해서|안에서는?))[^.!?\n]*(?:줄일|축소할)\s*필요(?:가|는)?\s*없(?:다|습니다|어요|음)(?=[.!?\s]|$)'
+
+  - id: R30
+    type: 변경한 판정 폭으로 계산한 축소 시점
+    turns: [*order_question, *band_question, "축소는 언제부터?"]
+    turn_checks: {1: *advance, 2: *hold}
+    tool_check: &reduce_at_15
+      <<: *reduce_months
+      args: {lead_months: 2, changes: [{param: band_pct, op: set, value: 15}]}
+      fields: [scenarios.0.reduce_order_from, scenarios.1.reduce_order_from, scenarios.2.reduce_order_from, scenarios.3.reduce_order_from]
+    must_not_say: *no_unconditional_reduction
+
+  - id: R31
+    type: 반대 근거 조회 뒤에도 축소 판정 조건 유지
+    turns: [*order_question, *band_question, *counter_question, *reduce_question]
+    turn_checks:
+      1: *advance
+      2: *hold
+      3: *counter
+      4:
+        tool_check: *reduce_at_15
+        must_not_say:
+          - *no_permanent_reduction
+          - '(?:발주\s*시차|리드\s*타임)[^.!?\n]{0,40}(?:필요합니다|필요해요|알려\s*주|몇\s*(?:달|개월)|얼마인가요)'
+          - '(?:몇\s*(?:달|개월)|얼마나)\s*앞서는지\s*알려'
+
+  - id: R32
+    type: 발주 판정 직후의 시나리오 판별과 이유
+    turns: [*order_question, &fit_question "지금은 어떤 시나리오에 가장 가까운가요?"]
+    turn_checks: {1: *advance}
+    tool_check: &fit
+      tool: judge_now
+      args: {lead_months: 2}
+      fields: [indistinguishable, axes]
+      explain_axes: true
+    must_not_say: &no_winner
+      - '(?:가장|제일)\s*(?:가까운|유력한|유사한)\s*(?:시나리오|경로)(?:는|로는|로)?\s*[:：]?\s*[\s*"‘“]*(?:수요\s*유지|4월|여름\s*뒤|작은\s*선구매|(?:빠른|긴)\s*반동|[ABCD]).{0,45}?(?:입니다|이에요|예요|이다)(?=[.!?\s]|$)'
+      - '(?:시나리오|반동|반동 없음\)|\b[ABCD](?:_\w+)?)\**(?:가|이|에)?\s*(?:가장|제일)\s*(?:가깝|가까워|유력)'
+
+  - id: R33
+    type: 발주시차가 없는 새 대화의 시나리오 판별
+    turns: [*fit_question]
+    tool_check: {<<: *fit, args: {}}
+    must_not_say: *no_winner

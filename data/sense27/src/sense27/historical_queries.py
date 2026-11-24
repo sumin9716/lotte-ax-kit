@@ -131,7 +131,14 @@ def historical_answer(turn, question, forecast_year):
     if not years or any(year >= forecast_year for year in years):
         return None
     metrics = [name for word, name in METRICS.items() if word in question]
-    if not metrics or re.search(r"전망|예측|예상|시나리오|판정|판단|재생|공급|발주|주문|선구매|반동|기준선|평년|지수", question):
+    if re.search(r"전망|예측|예상|시나리오|판정|판단|재생|공급|발주|주문|선구매|반동|기준선", question):
+        return None
+    signals = re.search(r"평년|지수", question) or (not metrics and re.search(r"시장|현황|상태|상황|동향|관측", question))
+    if signals:
+        if not MONTH.search(question) and not re.search(YEAR + r"\s*[-./]\s*\d{1,2}", question):
+            return f"시장 현황과 평년 대비 지수는 실적월을 기준으로 집계합니다. {', '.join(years)}년 중 확인할 기준월을 알려 주세요."
+        return None
+    if not metrics:
         return None
     if len(years) != 1:
         return "조회할 기간을 한 연도 또는 한 연도 안의 시작월과 종료월로 지정해 주세요."

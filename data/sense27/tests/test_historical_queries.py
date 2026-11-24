@@ -121,3 +121,9 @@ def test_official_annual_observation_is_available_without_imputing_missing_month
 def test_data_period_is_distinct_from_what_was_published_by_that_date():
     reply = Conversation().ask("2023년 12월까지 당시 공표된 한국의 대일 ABS 수출")
     assert reply["trace"] == [] and "공표" in reply["answer"]
+
+
+@pytest.mark.parametrize("question", ["2023년 생산지수는?", "2023년 일본 에어컨 시장 현황은?"])
+def test_year_only_market_or_index_never_uses_the_latest_month(question):
+    reply = Conversation().ask(question)
+    assert not reply["trace"] and "2023년" in reply["answer"] and "기준월" in reply["answer"]

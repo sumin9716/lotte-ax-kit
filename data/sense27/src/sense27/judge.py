@@ -19,31 +19,35 @@ def _later(month: str, lag: int) -> str:
     return series.ym(series.shift(series.parse_ym(month), lag))
 
 
-def _action(index: float, band: float) -> str:
-    if index >= 100 + band:
+def _action(index: float, advance_threshold: float, reduce_threshold: float) -> str:
+    if index >= advance_threshold:
         return ACTIONS[0]
-    if index <= 100 - band:
+    if index <= reduce_threshold:
         return ACTIONS[2]
     return ACTIONS[1]
 
 
-def _order_windows(path: dict, order_month: str, lead_months: int | None) -> dict:
+def _order_windows(path: dict | None, order_month: str, lead_months: int | None, band_pct: float) -> dict:
     """발주 달에 시차를 더한 달부터 연속된 세 달이 있는 경우만 평균을 낸다."""
-    result = {"action_now": None, "window_index": None, "reduce_order_from": None}
-    if lead_months is None:
+    advance_threshold = 100 + band_pct
+    reduce_threshold = 100 - band_pct
+    months = path["months"] if path is not None else []
+    result = {"band_pct": band_pct, "advance_threshold": advance_threshold, "reduce_threshold": reduce_threshold,
+              "action_now": None, "window_index": None, "reduce_order_from": None,
+              "path_end": months[-1] if months else None, "reduce_checked_until": None}
+    if path is None or lead_months is None:
         return result
-    band = path["params"]["band_pct"]
-    for i, production_month in enumerate(path["months"][:-2]):
+    for i, production_month in enumerate(months[:-2]):
         order = _later(production_month, -lead_months)
         if order < order_month:
             continue
         mean = sum(path["index"][i:i + 3]) / 3
-        action = _action(mean, band)
+        action = _action(mean, advance_threshold, reduce_threshold)
+        result["reduce_checked_until"] = order
         if order == order_month:
             result.update(action_now=action, window_index=mean)
-        if action == ACTIONS[2]:
+        if action == ACTIONS[2] and result["reduce_order_from"] is None:
             result["reduce_order_from"] = order
-            break
     return result
 
 
@@ -77,8 +81,14 @@ def now(lead_months: int | None = None, as_of: str | None = None, changes: list[
                            "observed_hint": 관측에서 읽히는 값 또는 None, "distinguishable_from": 실적이 나오는 달 또는 None}]
       scenarios          [{"id", "label", "compatible": 허용 범위로 자른 관측값과 충돌하지 않는가,
                            "distance": 관측 가능한 비율 축의 유클리드 거리(관측이 없으면 None),
+                           "band_pct": 발주시차와 무관하게 이 시나리오에 적용한 판정 폭(%),
+                           "advance_threshold": '앞당김' 기준 지수(100 + band_pct 이상),
+                           "reduce_threshold": '축소' 기준 지수(100 - band_pct 이하),
                            "action_now": ACTIONS 중 하나 또는 None, "window_index": 판정에 쓴 3개월 평균 ABS 지수 또는 None,
-                           "reduce_order_from": '축소'가 처음 나오는 발주 달 또는 None}]
+                           "reduce_order_from": '축소'가 처음 나오는 발주 달 또는 None,
+                           "path_end": 생산 경로의 마지막 달(YYYY-MM). 경로가 없으면 None,
+                           "reduce_checked_until": 연속 세 달의 생산지수로 축소 여부를 검사한 마지막 발주 달(YYYY-MM).
+                              발주시차가 없거나 검사할 구간이 없으면 None}]
       indistinguishable  지금 실적으로 서로 구분되지 않는 시나리오 id 묶음의 리스트 [[id, id, ...], ...]
       distinguishable_from  [{"pair": [id, id], "first_diff_month": 두 경로가 판정 폭 넘게 벌어지는 첫 달,
                               "data_available": 그 달 생산 실적이 공표되는 달}]
@@ -126,12 +136,12 @@ def now(lead_months: int | None = None, as_of: str | None = None, changes: list[
         sid = scenario["id"]
         if missing:
             params = scenarios.effective_params(sid, changes_at_origin, doc)
-            window = {"action_now": None, "window_index": None, "reduce_order_from": None}
+            path = None
         else:
             path = forecast.path(sid, changes_at_origin, as_of=as_of)
             paths[sid] = path
             params = path["params"]
-            window = _order_windows(path, order_month, lead_months)
+        window = _order_windows(path, order_month, lead_months, params["band_pct"])
         if supplied:
             original = scenarios.effective_params(sid, obs_changes, doc)
             for change in supplied:

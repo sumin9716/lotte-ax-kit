@@ -219,11 +219,70 @@ def followup_checks(case_id, turn, calls, answer):
     return errors
 
 
+def check_tool_answer(check, calls, answer, dispatch):
+    """실제 이 턴의 호출과 답변을 한 쌍으로 채점한다. required_args는 지정한 인자만 비교한다."""
+    paths = check.get("fields", [])
+    target = check["tool"]
+    subset = "required_args" in check
+    expected = canonical_args(check["required_args"] if subset else check["args"])
+    for name, args, result in reversed(calls):
+        if name != target:
+            continue
+        if args == expected or (subset and all(k in args and args[k] == v for k, v in expected.items())):
+            break
+    else:
+        return 0, [("tool", f"{target} 호출 인자 불일치 또는 미호출 (기대 {expected})")]
+
+    # 표·목록의 값은 같은 시나리오나 실적월이 표시된 행에서만 인정한다.
+    by_label = {}
+    problems = []
+    for path in paths:
+        parent = path.rpartition(".")[0]
+        label = ""
+        if "row_key" in check and parent.rsplit(".", 1)[-1].isdigit():
+            try:
+                label = field(result, parent + "." + check["row_key"])
+            except (KeyError, IndexError, TypeError, ValueError):
+                label = None
+            if not isinstance(label, str) or not label:
+                problems.append(("field", f"{path}에 해당하는 행 이름 누락"))
+                continue
+        by_label.setdefault(label, []).append(path)
+    matched = 0
+    truth = dispatch(target, args)
+    for label, group in by_label.items():
+        body = "\n".join(line for line in answer.splitlines() if label in line) if label else answer
+        errors = check_fields(group, truth, result, body)
+        matched += len(group) - len(errors)
+        problems.extend(errors)
+
+    if "source_from" in check:
+        scope = result if check["source_from"] == "." else field(result, check["source_from"])
+        raw_urls = {s["url"] for s in scope.get("series_sources", [])}
+        urls = {u.rstrip(".,") for u in URL.findall(answer)}
+        if not (raw_urls & urls or set(scope.get("evidence", [])) & set(CITATION.findall(URL.sub(" ", answer)))):
+            problems.append(("citation", "해당 실적월의 도구가 돌려준 원자료 URL 또는 근거 카드 누락"))
+    if "first_citations" in check:
+        first = check["first_citations"]
+        cards = result.get("cards", [])[:len(first)]
+        # URL을 공백으로 가리되 원래 답변에서의 인용 위치를 유지한다.
+        cites = list(CITATION.finditer(URL.sub(lambda m: " " * len(m[0]), answer)))
+        if [c.get("id") for c in cards] != first or [m[0] for m in cites[:len(first)]] != first:
+            problems.append(("citation", f"도구 또는 답변의 첫 근거 순서가 {first}와 다름"))
+        else:
+            for i, card in enumerate(cards):
+                end = cites[i + 1].start() if i + 1 < len(cites) else len(answer)
+                urls = URL.findall(answer[cites[i].end():end])
+                if card.get("url") not in (u.rstrip(".,") for u in urls):
+                    problems.append(("citation", f"{card['id']}에 해당하는 출처 URL 누락"))
+    return matched, problems
+
+
 def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offline"):
     failures, turns, successful = [], [], set()
     retrieved_ids, retrieved_urls = set(), set()
-    check = case.get("tool_check")
-    fields_expected = len(check["fields"]) if check else 0
+    turn_checks = case.get("turn_checks", {})
+    fields_expected = sum(len(rule.get("tool_check", {}).get("fields", [])) for rule in (case, *turn_checks.values()))
     fields_matched = 0
     for turn, question in enumerate(case["turns"], 1):
         def fail(kind, detail):
@@ -276,6 +335,9 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
                 fail("trace", f"도구 호출 기록을 확인할 수 없음 ({e})")
 
         turns.append({"question": question, "answer": answer, "provider": response.get("provider"), "calls": trace_log})
+        rules = [turn_checks.get(turn, {})]
+        if turn == len(case["turns"]):
+            rules.append(case)
         visible = URL.sub(" ", answer)
         if not calls and trace_log and all(item["error"] for item in trace_log):
             fail("tool", "도구 호출이 모두 오류로 끝남")
@@ -288,10 +350,17 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
         for url in sorted(urls_in_answer - retrieved_urls):
             fail("citation", f"대화에서 조회하지 않은 출처 URL {url}")
 
-        # 질문 속 추측은 답변 수치의 근거가 되지 않는다. 도구에 실제 전달된 대당 사용량만 입력으로 인정한다.
+        # 조건 확인에서 사용자가 방금 말한 입력을 되읽는 경우만 지정 단위로 허용한다.
+        echoes = set()
+        for rule in rules:
+            if "echo_input_unit" in rule:
+                unit = rule["echo_input_unit"]
+                for value, supplied_unit in amounts(question):
+                    if supplied_unit in (unit, None):
+                        echoes.update(((value, supplied_unit), (value, unit)))
         supplied_kg = {v for v, u in amounts(question) if u == "kg"}
         for value, unit in sorted(set(amounts(answer)), key=lambda pair: (pair[0], pair[1] or "")):
-            if unit == "kg" and value in supplied_kg:
+            if (value, unit) in echoes or unit == "kg" and value in supplied_kg:
                 continue
             if not any(close(value, v) or (unit in PERCENT and abs(v) <= 1 and close(value, v * 100))
                        for v in reference_numbers):
@@ -302,6 +371,16 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
                 fail("language", f"금지 표현 /{regex}/")
         for kind, detail in followup_checks(case["id"], turn, calls, answer):
             fail(kind, detail)
+
+        for rule in rules:
+            for regex in rule.get("must_say", []):
+                if not re.search(regex, visible):
+                    fail("language", f"필수 표현 /{regex}/ 누락")
+            if "tool_check" in rule:
+                matched, problems = check_tool_answer(rule["tool_check"], calls, answer, dispatch)
+                fields_matched += matched
+                for kind, detail in problems:
+                    fail(kind, detail)
 
         if turn == len(case["turns"]):
             for name in case.get("must_call", []):
@@ -316,25 +395,6 @@ def evaluate_case(case, chat, known_ids, dispatch=tools.dispatch, provider="offl
                             for name, args, _ in calls if name in {"what_if", "run_forecast"}]
                 if compared and not all({param} in compared for param in alternatives):
                     fail("tool", "어느 가정인지 확인하기 전에 한 가지 해석만 계산")
-            for regex in case.get("must_say", []):
-                if not re.search(regex, visible):
-                    fail("language", f"최종 답변 필수 표현 /{regex}/ 누락")
-            if check:
-                target, args = check["tool"], canonical_args(check["args"])
-                matching = [r for name, actual, r in calls if name == target and actual == args]
-                if not matching:
-                    fail("tool", f"최종 턴의 {target} 호출 인자 불일치 또는 미호출")
-                else:
-                    field_errors = check_fields(check["fields"], dispatch(target, args), matching[-1], answer)
-                    fields_matched = fields_expected - len(field_errors)
-                    for kind, detail in field_errors:
-                        fail(kind, detail)
-                    if "source_from" in check:
-                        scope = matching[-1] if check["source_from"] == "." else field(matching[-1], check["source_from"])
-                        raw_urls = {s["url"] for s in scope.get("series_sources", [])}
-                        card_ids = set(scope.get("evidence", []))
-                        if not (raw_urls & urls_in_answer or card_ids & set(CITATION.findall(visible))):
-                            fail("citation", "해당 실적월의 도구가 돌려준 원자료 URL 또는 근거 카드 누락")
     return {"id": case["id"], "type": case["type"], "passed": not failures, "failures": failures,
             "fields_matched": fields_matched, "fields_expected": fields_expected, "turns": turns}
 
@@ -356,6 +416,9 @@ def main(argv=None):
             raise ValueError("평가 문항이 없거나 ID가 중복됩니다")
         if not all(isinstance(c["turns"], list) and c["turns"] and all(isinstance(q, str) for q in c["turns"]) for c in cases):
             raise ValueError("문항의 turns는 질문 문자열 목록이어야 합니다")
+        for case in cases:
+            if not set(case.get("turn_checks", {})).issubset(range(1, len(case["turns"]) + 1)):
+                raise ValueError(f"{case['id']}에 실제 질문과 대응하지 않는 턴 번호가 있습니다")
     except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError) as e:
         parser.error(f"질문 모음을 읽을 수 없어요. {e}")
     suite_name = suite.get("title") or ("골든 질문" if args.cases.name == "golden_questions.yaml" else args.cases.stem)

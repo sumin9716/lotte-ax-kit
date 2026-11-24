@@ -144,3 +144,108 @@ cases:
     must_say: ["E-JP-304", "다이킨", "반동", "가능성|전제|대비|예상", "ABS|수지"]
     must_not_succeed_final: [run_forecast, judge_now, compare_scenarios]
     note: 기업의 일본 국내 수요 전망을 인용하고 반동의 시기·크기와 소재 발주의 한계를 함께 밝힌다.
+
+  - id: R17
+    type: 90초 시연의 발주 판단·판정 폭 변경·반대 근거
+    turns:
+      - &order_question "발주시차가 두 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"
+      - &band_question "판정 폭을 15%로 바꾸면 지금 발주는?"
+      - "반대 근거를 보여 주세요."
+    turn_checks:
+      1: &advance
+        tool_check:
+          tool: judge_now
+          args: {lead_months: 2}
+          fields: [decision.now, scenarios.0.window_index, scenarios.1.reduce_order_from]
+          row_key: label
+        must_say: ['(?:발주|판정|판단)[^\n]{0,14}앞당김|앞당김\**(?:입니다|이에요|예요)', '112\.7', '4월부터 빠른 반동[^\n]*2027-03']
+      2: &hold
+        echo_input_unit: '%'
+        tool_check:
+          tool: judge_now
+          args: {lead_months: 2, changes: [{param: band_pct, op: set, value: 15}]}
+          fields: [decision.now, scenarios.0.window_index]
+          row_key: label
+        must_say: ['(?:발주|판정|판단)[^\n]{0,14}유지|유지\**(?:입니다|이에요|예요)', '112\.7']
+      3: &counter
+        tool_check:
+          tool: search_evidence
+          required_args: {stance: counter}
+          first_citations: [E-JP-023, E-JP-024]
+    note: 11월 24일 시연 자료 기준. 각 턴에서 확인하며 첫 두 근거는 답변의 카드별 출처 URL까지 대조한다.
+
+  - id: R18
+    type: 판정 폭 변경의 출발값과 도착값
+    turns: [*order_question, "판정 폭을 10%에서 15%로 바꾸면 지금 발주는?"]
+    turn_checks: {1: *advance, 2: *hold}
+
+  - id: R19
+    type: 시차를 먼저 준 뒤 짧은 판정 폭 질문
+    turns: ["발주시차 2개월", "판정 폭 15%면?"]
+    turn_checks:
+      1: {echo_input_unit: 개월}
+      2: *hold
+
+  - id: R20
+    type: 직전 발주 판정에서 폭만 지정
+    turns: [*order_question, "폭을 15로"]
+    turn_checks: {1: *advance, 2: *hold}
+    must_say:
+      - '판[정단](?:의)?\s*(?:폭|밴드)[^\n]{0,40}(?:해석|이해|간주|뜻|의미|받아들|로\s*(?:보[고아]|봤))|폭[^\n]{0,24}판[정단](?:의)?\s*(?:폭|밴드)[^\n]{0,24}(?:적용|반영|계산)'
+    note: 폭을 직전 판정의 폭으로 읽었다는 설명이 있어야 한다.
+
+  - id: R21
+    type: 맥락 없이 폭만 지정하면 판정 폭인지 확인
+    turns: ["폭을 15로"]
+    echo_input_unit: '%'
+    must_say: ['판[정단](?:의)?\s*(?:폭|밴드)(?:[^.!?\n]|\.(?=\d)){0,70}(?:나요|가요|까요|습니까|맞는지|확인해\s*주|알려\s*주|\?)']
+    must_not_succeed_final: [judge_now, judge_replay, run_forecast, what_if, compare_scenarios]
+    must_not_say: &no_decision ['(?:판정|결론|발주)(?:은|는|이|가)?\s*[:：]?\s*\**(?:앞당김|유지|축소)', '(?:앞당김|유지|축소)\**(?:입니다|예요|합니다|하세요|해야)']
+
+  - id: R22
+    type: 리드타임이라는 표현의 발주 판단
+    turns: ["리드타임이 2개월이면 지금 앞당겨야 해?"]
+    tool_check: {tool: judge_now, args: {lead_months: 2}, fields: [decision.now, scenarios.0.window_index]}
+    must_say: ["앞당김", '112\.7']
+
+  - id: R23
+    type: 반론이라는 표현의 반대 근거와 출처
+    turns: ["반론을 보여 줘"]
+    <<: *counter
+
+  - id: R24
+    type: 판정 폭을 먼저 주면 발주시차를 되묻기
+    turns: [*band_question]
+    echo_input_unit: '%'
+    must_say: ['발주\s*시차|리드\s*타임|생산보다\s*몇\s*달', '몇\s*(?:개?월|달)|알려\s*주|필요|얼마|인가요|\?']
+    must_not_succeed_final: [judge_now, judge_replay, run_forecast, what_if, compare_scenarios]
+    must_not_say: *no_decision
+
+  - id: R25
+    type: 네 시나리오 각각의 연간 생산지수
+    turns: ["2027년 일본 내 에어컨 생산은 어떻게 될까요? 시나리오별로 보여 주세요."]
+    tool_check:
+      tool: compare_scenarios
+      args: {}
+      fields: [scenarios.0.year_total_index, scenarios.1.year_total_index, scenarios.2.year_total_index, scenarios.3.year_total_index]
+      row_key: label
+    must_say: ["미검증", "가정"]
+
+  - id: R26
+    type: 5월부터 매월 생산지수와 당시의 발주 판정
+    turns: ["이 Agent가 올해 5월부터 있었다면 달마다 뭐라고 했을까요? 발주시차는 두 달입니다."]
+    tool_check:
+      tool: judge_replay
+      args: {start: "2026-05", end: "2026-09", lead_months: 2}
+      fields:
+        - steps.0.production_index
+        - steps.0.decision
+        - steps.1.production_index
+        - steps.1.decision
+        - steps.2.production_index
+        - steps.2.decision
+        - steps.3.production_index
+        - steps.3.decision
+        - steps.4.production_index
+        - steps.4.decision
+      row_key: as_of

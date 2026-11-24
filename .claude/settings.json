@@ -22,6 +22,9 @@
       "Bash(python3 scripts/team_mail.py send *)",
       "Bash(python3 scripts/team_mail.py read *)",
       "Bash(python3 scripts/team_mail.py wait *)",
+      "Bash(bash scripts/worktree.sh check-merge)",
+      "Bash(bash scripts/worktree.sh check-merge *)",
+      "Bash(bash scripts/worktree.sh merge *)",
       "Bash(bash scripts/codex.sh *)"
     ]
   },

@@ -2,6 +2,8 @@
 # 본선 Codex 팀원마다 별도 폴더와 브랜치를 사용한다. 첫 슬롯의 브랜치는 codex, 나머지는 codex2~codex6이다.
 #   bash scripts/worktree.sh [create|sync|status]  (범위를 줄이려면 N=1~6)
 #   bash scripts/worktree.sh path 4
+#   bash scripts/worktree.sh check-merge [1 2 ...]  # 선택한 순서로 충돌 검사 (기본 전체)
+#   bash scripts/worktree.sh merge 1 2 ...          # 결합된 코드 검증 후 메인에 반영
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}
@@ -29,17 +31,31 @@ if [ "$action" = path ] && [ "$#" = 2 ]; then
   printf '%s\n' "$WT"
   exit 0
 fi
-case "$action" in create|sync|status) ;; *) die "사용: bash scripts/worktree.sh [create|sync|status|path 1~6]" ;; esac
-[ "$#" -le 1 ] || die "예상하지 않은 인자가 있어요."
-case "$N" in [1-6]) ;; *) die "N은 1~6 중 하나여야 해요." ;; esac
-base=$(git -C "$MAIN" rev-parse HEAD)
-
 verify_worktree() {
   [ ! -L "$WT" ] && [ -f "$WT/.git" ] &&
     [ "$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)" = "$COMMON" ] &&
     [ "$(git -C "$WT" symbolic-ref -q HEAD)" = "refs/heads/$BR" ] ||
     die "$WT 경로와 $BR 브랜치가 이 저장소의 팀원 worktree로 일치하는지 확인해 주세요."
 }
+
+if [ "$action" = check-merge ] || [ "$action" = merge ]; then
+  shift
+  if [ "$#" = 0 ]; then
+    [ "$action" = check-merge ] || die "메인에 반영할 슬롯 번호를 지정해 주세요. 예: bash scripts/worktree.sh merge 1 2"
+    set -- 1 2 3 4 5 6
+  fi
+  peers=()
+  for i in "$@"; do
+    select_slot "$i"
+    verify_worktree
+    peers+=("$WT")
+  done
+  exec python3 "$MAIN/scripts/merge_worktrees.py" "$action" "$MAIN" "${peers[@]}"
+fi
+case "$action" in create|sync|status) ;; *) die "사용: bash scripts/worktree.sh [create|sync|status|path|check-merge|merge]" ;; esac
+[ "$#" -le 1 ] || die "예상하지 않은 인자가 있어요."
+case "$N" in [1-6]) ;; *) die "N은 1~6 중 하나여야 해요." ;; esac
+base=$(git -C "$MAIN" rev-parse HEAD)
 
 share_data() {
   if [ ! -e "$WT/.venv" ] && [ ! -L "$WT/.venv" ]; then

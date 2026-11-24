@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from sense27 import agent_views, tools
+from sense27 import agent_views, evidence, tools
 from sense27.agent_app import Conversation
 from sense27.agent_conditions import Context, inputs
 
@@ -76,20 +76,22 @@ def test_unreadable_band_asks_for_numeric_width_without_applying_old_width():
     assert call["args"] == {"lead_months": 2, "changes": [{"param": "band_pct", "op": "set", "value": 15}]}
 
 
-@pytest.mark.parametrize(("question", "topic", "card_id", "claim"), [
-    ("초과분 근거", "초과분", "E-JP-008", "누적 초과분"),
-    ("판매 초과율 근거", "판매 초과율", "E-JP-009", "판매의 기준선 대비 초과율"),
-    ("일본 내 생산 몫 근거", "일본 내 생산 몫", "E-JP-008", "생산이 맡은 몫"),
-    ("14.5%는 어디서 나온 값인가요?", "14.5%", "E-JP-008", "14.5%"),
-    ("43%의 근거는?", "43%", "E-JP-009", "43.0%"),
-    ("왜 43%인가요?", "43%", "E-JP-009", "43.0%"),
+@pytest.mark.parametrize(("question", "topic", "card_id"), [
+    ("초과분 근거", "초과분", "E-JP-008"),
+    ("판매 초과율 근거", "판매 초과율", "E-JP-009"),
+    ("일본 내 생산 몫 근거", "일본 내 생산 몫", "E-JP-008"),
+    ("14.5%는 어디서 나온 값인가요?", "14.5%", "E-JP-008"),
+    ("43%의 근거는?", "43%", "E-JP-009"),
+    ("왜 43%인가요?", "43%", "E-JP-009"),
 ])
-def test_topic_and_numeric_evidence(question, topic, card_id, claim):
+def test_topic_and_numeric_evidence(question, topic, card_id):
     reply = Conversation().ask(question)
     call, = reply["trace"]
     assert call["tool"] == "search_evidence" and topic in call["args"]["query"]
     assert call["cited_ids"] == [card_id]
-    assert re.findall(r"\[(E-[A-Z]+-\d+)\]", reply["answer"]) == [card_id] and claim in reply["answer"]
+    assert re.findall(r"\[(E-[A-Z]+-\d+)\]", reply["answer"]) == [card_id]
+    card, = evidence.get_evidence([card_id])
+    assert card["claim_ko"] in reply["answer"]
 
 
 @pytest.mark.parametrize("percentage", ["114.5%", "-43%", "−43%"])

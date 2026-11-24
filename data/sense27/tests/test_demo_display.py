@@ -67,13 +67,14 @@ def test_all_evidence_cards_have_literal_ranges_in_answer_and_sources():
     msg = ask(app, " ".join(card["id"] for card in cards))
     text = msg.markdown[0].value
     panel = next(e for e in msg.expander if "출처" in e.label)
+    answer_text = re.sub(r"\\(.)", r"\1", text)
+    source_text = re.sub(r"\\(.)", r"\1", "\n".join(m.value for m in panel.markdown))
     for card in cards:
         assert card["id"] in text
         assert any(card["id"] in caption.value for caption in panel.caption)
-    for body in [text, *(m.value for m in panel.markdown), *(c.value for c in panel.caption)]:
-        assert not re.search(r"(?<!\\)~", body), body
-    for fragment in (r"2023\~2025", r"1.04\~1.21", r"2022\~2025", r"9\~12월"):
-        assert fragment in text
+        assert card["claim_ko"] in answer_text
+        assert card["claim_ko"] in source_text
+    check_display_ranges(msg)
 
 
 def test_card_markdown_symbols_are_literal_and_source_link_survives(monkeypatch):

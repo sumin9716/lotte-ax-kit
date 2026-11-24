@@ -1,7 +1,10 @@
 """채점기 자체의 회귀 검사. 가까운 수치를 서로 바꾸거나 같은 줄의 다른 행에서 빌려 올 수 없다."""
+from pathlib import Path
+from runpy import run_path
+
 import pytest
 
-from run_evals import check_tool_answer
+check_tool_answer = run_path(str(Path(__file__).resolve().parents[1] / "evals" / "run_evals.py"))["check_tool_answer"]
 
 
 @pytest.mark.parametrize(("answer", "valid"), [

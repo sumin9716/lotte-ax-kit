@@ -34,4 +34,8 @@
 
 ## 인계 범위
 
-GitHub 주소의 원격 최신 커밋은 이 환경에서 직접 대조되지 않았다. 로컬 작업 폴더에서 확인한 Claude Code와 Codex CLI 버전, 인증 상태, 최종 커밋은 루트의 `outputs/claude-1610.txt`에 남긴다. 이 파일은 해당 Mac에만 보관한다. 다른 환경에서도 위 검사를 실행할 수 있도록 소스·공개 통계·프롬프트·검증 문서를 Git으로 함께 관리한다.
+이 Mac의 Claude Code 2.1.331은 공개 최신 릴리스와 일치했다. 팀 실행기와 Codex companion은 사용자 전용 경로의 Codex CLI 0.172.0을 먼저 사용한다. ARM64 배포물의 SHA-256을 공식 값과 대조하고 실행 버전·로그인·세 작업 폴더의 상태 조회를 확인했다. 해당 설치가 없는 Mac에서는 PATH의 Codex를 사용한다. [Claude Code 릴리스](https://github.com/anthropics/claude-code/releases/tag/v2.1.331) · [Codex 배포 정보와 체크섬](https://formulae.brew.sh/api/cask/codex.json)
+
+현재 작업 셸에서 Claude 인증 상태는 `loggedIn: false`였다. 16:10에 사용할 터미널에서 `claude auth status`로 확인하고, 로그인되지 않은 경우 `claude auth login`을 사용한다.
+
+GitHub 연결은 대상 저장소 조회에 404를 반환했고 터미널은 github.com의 주소를 확인하지 못했다. 이번 작업은 로컬에 커밋했다. 최종 커밋과 Claude에 넣을 첫 메시지는 루트의 `outputs/claude-1610.txt`에 있다. 이 파일은 해당 Mac에 보관한다. 다른 환경에서도 위 검사를 실행할 수 있도록 소스·공개 통계·프롬프트·검증 문서를 Git으로 함께 관리한다.

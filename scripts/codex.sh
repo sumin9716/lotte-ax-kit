@@ -10,6 +10,9 @@ set -euo pipefail
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}
 # Finder·예약 실행에서도 Homebrew의 Node와 Codex를 찾는다.
 export PATH="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+# companion은 PATH에서 codex를 찾는다. 이 프로젝트용 설치가 있으면 우선한다.
+project_codex_bin="$HOME/.local/share/lotte-ax-kit/codex/0.172.0/bin"
+if [ -x "$project_codex_bin/codex" ]; then export PATH="$project_codex_bin:$PATH"; fi
 cd "$(dirname "$0")/.."
 # --slot N: Codex 작업 폴더 N(1=lotte-ax-kit-codex, 2=-codex2, 3=-codex3)에서 실행(리드가 cd 없이 부를 수 있게)
 if [ "${1:-}" = --slot ]; then

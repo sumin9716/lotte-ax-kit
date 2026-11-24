@@ -77,7 +77,7 @@ Claude Code 안에서 Codex를 부를 수 있어요: `/codex:review`(리뷰) · 
   모델 이름은 `.env`의 `OPENAI_MODEL`(기본 gpt-6.1-sol)·`ANTHROPIC_MODEL`(기본 claude-sonnet-5-5)로 바꿔요.
 - **맥북 설치**: 리눅스에서 확인했어요. `setup_env.sh`는 맥 기본 bash로 돌도록 썼지만 첫 실행은 직접 봐 주세요.
 - 외부 지표 받기(FRED 6종)는 2026-11-16에 실제로 내려받아 확인했어요.
-- Codex 연결: Codex CLI 0.169.0 설치, 플러그인(codex@openai-codex 1.0.6) 설치, `/codex:setup` 점검까지 확인했어요. 로그인과 실제 리뷰 실행은 계정이 필요해 맥북에서 확인해 주세요.
+- 11월 24일 본선 실행기에 연결한 Codex CLI는 0.172.0이며 companion은 1.0.6이에요. 이 Mac에서는 Codex 로그인과 세 작업 폴더의 상태 조회를 확인했어요. Claude Max 로그인은 인계할 터미널에서 확인해요. [본선 실행 환경과 검증 기록](data/sense27/docs/eval_report.md)
 
 ## 원칙
 원본은 고치지 않는다 · 원점에 알 수 없던 정보는 쓰지 않는다 · 새 신호는 과거 검증으로 확인된 것만 남긴다 · Agent의 숫자는 도구에서만 나온다.

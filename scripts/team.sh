@@ -5,6 +5,9 @@ cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}
 # 예약 실행과 Finder에서는 로그인 셸의 Homebrew 및 Claude 사용자 경로가 빠질 수 있다.
 export PATH="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+# Claude가 직접 시작하는 companion에도 프로젝트용 Codex를 전달한다.
+project_codex_bin="$HOME/.local/share/lotte-ax-kit/codex/0.172.0/bin"
+if [ -x "$project_codex_bin/codex" ]; then export PATH="$project_codex_bin:$PATH"; fi
 mode=plain
 profile=sense27
 dry_run=0
@@ -23,17 +26,18 @@ if [ "$#" -gt 1 ]; then
   echo '작업 내용은 따옴표 한 쌍으로 묶어 주세요.' >&2
   exit 2
 fi
-task=${1:-"(리드에게 작업을 직접 알려 주세요)"}
 if [ "$profile" = sense27 ]; then
   session=ax-sense27
   prompt_file=prompts/06_팀.md
   attach=scripts/attach_team.command
   data_dir="$PWD/data/sense27/data"
+  task=${1:-"data/sense27/docs/eval_report.md의 인계 항목부터 진행하세요."}
 else
   session=ax-team
   prompt_file=prompts/06_팀_모의.md
   attach=scripts/attach_legacy_team.command
   data_dir="$PWD/data/raw"
+  task=${1:-"(리드에게 작업을 직접 알려 주세요)"}
 fi
 export AX_TEAM_PROFILE="$profile" AX_TEAM_DATA_DIR="$data_dir"
 claude_bin=$(type -P claude || true)
@@ -45,6 +49,7 @@ $task"
 if [ "$dry_run" = 1 ]; then
   printf 'profile=%s\nmode=%s\nsession=%s\nprompt=%s\ndata=%s\n' "$profile" "$mode" "$session" "$prompt_file" "$data_dir"
   printf 'claude=%s\ntmux=%s\n' "${claude_bin:-미설치}" "${tmux_bin:-미설치}"
+  printf 'codex=%s\n' "$(type -P codex || printf '미설치')"
   printf '%s\n' "$prompt"
   exit 0
 fi

@@ -64,6 +64,95 @@ def test_lead_replacement_and_explicit_reuse():
     assert "발주시차 2개월" in reply["answer"]
 
 
+@pytest.mark.parametrize(("question", "months"), [
+    ("한 달이라면 발주 판정은?", 1), ("두 개월로 하면 지금 발주는?", 2),
+    ("세 달로 바꾸면 발주는?", 3), ("석 달이면 지금 발주는?", 3),
+    ("3개월이면 지금 발주는?", 3), ("석 달이면요?", 3), ("그럼, 석 달이면요?", 3),
+    ("지금 일본향 ABS 발주는 3달로 바꾸면?", 3),
+    ("지금 발주는 0 개월이라면?", 0), ("네 달로 바꾸면요?", 4),
+    ("넉 달이면 지금 발주는?", 4), ("다섯 개월이면 지금 발주는?", 5),
+    ("여섯 달로 하면 지금 판정은?", 6), ("1,000개월이면 지금 발주는?", 1000),
+])
+def test_duration_after_judgment_replaces_lead_or_reports_range(question, months):
+    chat = Conversation()
+    chat.ask("발주시차 두 달")
+    reply = chat.ask(question)
+    calls = [t for t in reply["trace"] if t["tool"] == "judge_now"]
+    if months > 3:
+        assert [t["tool"] for t in reply["trace"]] == ["list_scenarios"]
+        assert "입력 범위는 0~3" in reply["answer"] and chat.context.lead == 2
+    else:
+        call, = calls
+        assert call["args"] == {"lead_months": months}
+        assert f"발주시차 {months}개월" in reply["answer"].splitlines()[0]
+        if months == 3:
+            assert {s["action_now"] for s in call["result"]["scenarios"]} == {"유지"}
+
+
+def test_duration_in_separate_clause_with_band_change():
+    chat = Conversation()
+    chat.ask("발주시차 두 달")
+    reply = chat.ask("판정 폭은 15%로 바꾸고, 석 달이면 지금 발주는?")
+    call, = [t for t in reply["trace"] if t["tool"] == "judge_now"]
+    assert call["args"] == {"lead_months": 3, "changes": [{"param": "band_pct", "op": "set", "value": 15}]}
+
+
+@pytest.mark.parametrize("question", ["석 달이면 지금 발주는?", "석 달이면요?", "넉 달이라면 지금 발주는?"])
+def test_duration_without_prior_judgment_asks_for_lead(question):
+    chat = Conversation()
+    reply = chat.ask(question)
+    assert "소재 발주시차가 필요" in reply["answer"]
+    assert not reply["trace"] and chat.context.lead is None
+    reply = chat.ask("두 달")
+    call, = [t for t in reply["trace"] if t["tool"] == "judge_now"]
+    assert call["args"] == {"lead_months": 2}
+
+
+@pytest.mark.parametrize(("answer", "lead"), [("네", 3), ("아니요", 2)])
+def test_ambiguous_duration_waits_for_confirmation(answer, lead):
+    chat = Conversation()
+    chat.ask("발주시차 두 달")
+    chat.ask("판정 폭 15%면?")
+    reply = chat.ask("3개월로 보면?")
+    assert reply["answer"] == "발주시차를 3개월로 바꾸시겠습니까?"
+    assert not reply["trace"] and chat.context.lead == 2
+    reply = chat.ask(answer)
+    assert chat.context.lead == lead and chat.context.lead_to_confirm is None
+    if answer == "네":
+        call, = [t for t in reply["trace"] if t["tool"] == "judge_now"]
+        assert call["args"] == {"lead_months": 3, "changes": [{"param": "band_pct", "op": "set", "value": 15}]}
+    else:
+        assert not reply["trace"]
+
+
+@pytest.mark.parametrize(("question", "months"), [
+    ("반납 기간이 36개월이면?", 36), ("반동이 12개월에 걸쳐 나타나면?", 12),
+])
+def test_payback_duration_uses_its_own_assumption(question, months):
+    chat = Conversation()
+    chat.ask("발주시차 두 달")
+    reply = chat.ask(question)
+    forecasts = [t for t in reply["trace"] if t["tool"] == "what_if"]
+    assert forecasts and all(t["args"]["lead_months"] == 2 for t in forecasts)
+    assert all(t["args"]["changes"] == [{"param": "payback_months", "op": "set", "value": months}] for t in forecasts)
+    assert chat.context.lead == 2 and all(t["tool"] != "judge_now" for t in reply["trace"])
+
+
+@pytest.mark.parametrize("question", [
+    "3개월 뒤 생산은?", "최근 3개월 신호는?", "1~3개월 뒤 오차는?",
+    "5월부터 7월까지", "5월부터 7월까지 재생해 주세요",
+])
+def test_horizons_and_replay_ranges_do_not_change_lead(question):
+    chat = Conversation()
+    chat.ask("발주시차 두 달")
+    reply = chat.ask(question)
+    assert chat.context.lead == 2 and "바꾸시겠습니까" not in reply["answer"]
+    assert all(t["tool"] != "judge_now" for t in reply["trace"])
+    if "재생" in question:
+        call, = [t for t in reply["trace"] if t["tool"] == "judge_replay"]
+        assert call["args"] == {"start": "2026-05", "end": "2026-07", "lead_months": 2}
+
+
 def test_unreadable_band_asks_for_numeric_width_without_applying_old_width():
     chat = Conversation()
     chat.ask("발주시차 두 달")

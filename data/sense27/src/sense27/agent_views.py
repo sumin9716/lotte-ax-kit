@@ -92,17 +92,33 @@ def comparison(r):
     return lines[0] + "\n\n" + "\n".join(lines[1:])
 
 
-def annual_units(projections):
+def annual_units(projections, default_scenarios=()):
     """연간 생산 대수와 지수를 run_forecast에서 함께 가져온다."""
     for result in projections:
         if "error" in result:
             return render("run_forecast", result)
     year = projections[0]["months"][0][:4]
+    defaults = {s["id"]: s["params"] for s in default_scenarios}
     lines = [f"{year}년 일본 내 생산 전망입니다. 경로별 선구매·반동은 미검증 가정입니다.",
              "| 시나리오 | 연간 생산(대) | 평년 대비 생산지수 |", "|---|---:|---:|"]
+    if defaults:
+        lines[1] += " 적용한 가정 |"
+        lines[2] += "---|"
     for result in projections:
         total = result["year_total"]
-        lines.append(f"| {result['scenario']['label']} | {num(total['production'], 0)} | {total['index']:.2f} |")
+        row = f"| {result['scenario']['label']} | {num(total['production'], 0)} | {total['index']:.2f} |"
+        if defaults:
+            original = defaults[result["scenario"]["id"]]
+            changed = []
+            for assumption in result["assumptions"]:
+                name, value = assumption["param"], assumption["value"]
+                old = original[name]
+                if value != old:
+                    if name != "rebound_start":
+                        value, old = _assumption_value(name, value), _assumption_value(name, old)
+                    changed.append(f"{assumption['label']} {value} (사용자 가정 · 시나리오 기본값 {old})")
+            row += " " + (", ".join(changed) or "시나리오 기본값") + " |"
+        lines.append(row)
     return lines[0] + "\n\n" + "\n".join(lines[1:])
 
 
@@ -154,6 +170,17 @@ def what_if(r):
         production = f"그대로입니다(변화율 {pct:.2f}%)."
     summary = f"{intro} {condition} 연간 생산지수는 {index}, 연간 생산량은 {production}"
     return summary + ("\n\n" + "\n".join(changes) if len(changes) > 1 else "")
+
+
+def monthly_what_if(r):
+    if "error" in r:
+        return render("what_if", r)
+    before, after = r["before"], r["after"]
+    lines = [f"{after['scenario']['label']} 시나리오의 가정 변경 전후 월별 생산지수입니다.", "",
+             "| 생산월 | 변경 전 생산지수 | 변경 후 생산지수 |", "|---|---:|---:|"]
+    for i, month in enumerate(after["months"]):
+        lines.append(f"| {month} | {before['index'][i]:.1f} | {after['index'][i]:.1f} |")
+    return "\n".join(lines)
 
 
 def _distinguishability(r):

@@ -10,7 +10,9 @@ from . import scenarios
 @dataclass
 class Context:
     scenario: str | None = None
+    # 공통 조건과, 개별 변경을 한 경로의 전체 적용 조건을 보관한다.
     changes: list[dict] = field(default_factory=list)
+    scenario_changes: dict[str, list[dict]] = field(default_factory=dict)
     lead: int | None = None
     kg: float | None = None
     pending: str | None = None
@@ -19,6 +21,25 @@ class Context:
     judge_as_of: str | None = None
     last_was_judgment: bool = False
     band_to_confirm: str | None = None
+    lead_to_confirm: int | None = None
+
+    def changes_for(self, scenario_id):
+        return self.scenario_changes.get(scenario_id, self.changes)
+
+    def update_conditions(self, q, scenario_id, catalog, year, *, confirm_only=False):
+        edits = parse_conditions(q, self.changes_for(scenario_id), catalog, year)
+        if not edits:
+            return False
+        targets = {scenario_id: self.changes_for(scenario_id)}
+        if scenario_id is None:
+            targets.update(self.scenario_changes)
+        updated = {sid: _apply_edits(prior, edits, catalog, sid) for sid, prior in targets.items()}
+        if not confirm_only:
+            if scenario_id is None:
+                self.changes = updated.pop(None)
+            self.scenario_changes.update(updated)
+            self.scenario_changes = {sid: values for sid, values in self.scenario_changes.items() if values != self.changes}
+        return True
 
 
 MONTH_COUNTS = {"한": 1, "두": 2, "세": 3, "석": 3, "네": 4, "넉": 4, "다섯": 5, "여섯": 6}
@@ -30,11 +51,16 @@ SHORT_BAND = re.compile(r"(?:그럼\s*)?폭\s*(?:을|은|이)?\s*(?P<value>[+-]?
                         r"(?:으?로(?:요|\s*(?:바꿔|해)(?:\s*(?:줘|주세요))?)?|이?면(?:요)?)?[?.!\s]*")
 AMOUNT = r"(?<![\w.])([+-]?\d+(?:\.\d+)?)\s*(%|퍼센트|배|개월|달)?"
 MONTH = r"(?:(20\d{2})\s*[-./년]\s*)?(\d{1,2})\s*월"
+CONDITION_SEPARATOR = re.compile(r"[,;\n]|(?:이고서|이고|시작하고|그리고|하고\s+|이면서|이거나|하며)\s*")
+UNLABELED_LEAD = re.compile(
+    r"(?:(?:지금|현재)\s*)?(?:일본향\s*)?(?:ABS\s*)?"
+    r"(?:(?:발주|주문|공급\s*준비)(?:\s*판[정단])?[은는을를]?\s*|판[정단][은는을를]?\s*)?"
+    + DURATION + r"\s*(?:이?면|이?라면|으?로\s*(?:하면|바꾸면|(?P<ambiguous>보면)))", re.I)
 _NAMES = {
     "remaining_excess_rate": r"초과율|시장\s*초과\s*비율",
     "payback_ratio": r"선구매\s*(?:율|비율|비중|몫)|선구매분|당겨\s*쓴\s*(?:비율|몫)",
     "rebound_start": r"반동.{0,6}(?:시작|시점)|반동이?\s*(?:20\d{2}년\s*)?\d+월|반납\s*시작",
-    "payback_months": r"반납\s*(?:기간|속도)|반동\s*(?:기간|속도)|되돌려\s*주는\s*기간",
+    "payback_months": r"반납\s*(?:기간|속도)|반동\s*(?:기간|속도)|되돌려\s*주는\s*기간|반동[이은]?\s*\d+\s*(?:개월|달)에\s*걸쳐",
     "domestic_share_down": r"줄어드?는\s*물량|줄어들\s*때|줄\s*때|감소분|반동\s*(?:때|구간).{0,8}(?:일본|생산|몫)",
     "domestic_share_up": r"늘어?나는\s*물량|늘어날\s*때|늘\s*때|증가분|늘어난\s*물량",
     "band_pct": BAND,
@@ -53,6 +79,26 @@ def duration(text):
         return None
     raw = match[1]
     return MONTH_COUNTS[raw] if raw in MONTH_COUNTS else int(raw)
+
+
+def conditional_lead(q: str) -> tuple[int, bool] | None:
+    """기간 자체가 발주 질문의 조건인 경우에만 값과 확인 필요 여부를 돌려준다."""
+    if re.search(LEAD_NAME, q):
+        return None
+    q = re.sub(r"^(?:그럼|그러면|만약에?)\s*,?\s*", "", q)
+    if re.search(r"\d,[\d,]+\s*(?:개\s*월|달)", q):
+        q = normalize_number_commas(q)
+    for clause in CONDITION_SEPARATOR.split(q):
+        clause = clause.strip()
+        match = UNLABELED_LEAD.match(clause)
+        if not match:
+            continue
+        if any(name in clause or re.search(pattern, clause) for name, pattern in _NAMES.items()):
+            continue
+        abbreviated = clause == q and re.fullmatch(r"(?:요)?[?.!\s]*", clause[match.end():])
+        if abbreviated or re.search(r"발주|주문|판정|판단|앞당|공급\s*준비", q):
+            return duration(match.group()), bool(match["ambiguous"])
+    return None
 
 
 def requests_new_lead(q):
@@ -102,7 +148,7 @@ def inputs(q, ctx):
 def scenario_in(q, catalog):
     for item in catalog["scenarios"]:
         key = item["id"]
-        if key.lower() in q.lower() or re.search(r"(?<![a-zA-Z])" + key[0] + r"(?:\s*시나리오|안|\b)", q, re.I):
+        if key.lower() in q.lower() or re.search(r"(?<![a-zA-Z])" + key[0] + r"(?:\s*시나리오|안|(?=의\s)|\b)", q, re.I):
             return key
     words = {"D": r"작은\s*선구매|소규모\s*선구매", "C": r"여름\s*(?:뒤|이후)|긴\s*반동",
              "B": r"빠른\s*반동|4월\s*(?:부터)?\s*반동\s*시나리오", "A": r"수요\s*유지|반동\s*(?:없음|없는|없는\s*경우)"}
@@ -141,16 +187,14 @@ def normalize_number_commas(text):
     return re.sub(r"\d+(?:[.,]+\d+)+", ungroup, text)
 
 
-def parse_conditions(q, ctx, catalog, year):
-    """가정을 매번 새로 평가한다. set은 기존 같은 축을 교체하고 mult는 이전 상태에 누적된다."""
+def parse_conditions(q, previous, catalog, year):
+    """한 턴의 조건 변경을 순서대로 읽는다. 같은 공통 요청은 모든 대상에서 같은 축을 바꾼다."""
     known = {p["param"]: p for p in catalog["parameters"]}
-    previous = list(ctx.changes)
-    new = list(ctx.changes)
-    touched = False
+    edits = []
     # 쉼표 외에 한국어 접속 어미로 연결한 복수 조건도 분리한다.
     if re.search(BAND, q):
         q = normalize_number_commas(q)
-    clauses = re.split(r"[,;\n]|(?:이고|시작하고|이고서|그리고|하고\s+|이면서|이거나|하며)\s*", q)
+    clauses = CONDITION_SEPARATOR.split(q)
     for clause in clauses:
         names = [n for n, pattern in _NAMES.items() if n in known and
                  (n in clause or re.search(pattern, clause))]
@@ -161,8 +205,7 @@ def parse_conditions(q, ctx, catalog, year):
             else:
                 raise ValueError("늘어나는 물량과 줄어드는 물량 중 어느 쪽의 일본 내 생산 몫을 바꿀지 알려 주십시오.")
         if not names and re.search(r"(?:모든|전부|전체)\s*(?:조건|가정)?", clause) and re.search(_RESTORE, clause):
-            new = []
-            touched = True
+            edits.append({"op": "restore_all"})
             continue
         if len(names) > 1:
             raise ValueError("가정마다 이름과 값을 쉼표로 나누어 주십시오.")
@@ -170,8 +213,7 @@ def parse_conditions(q, ctx, catalog, year):
             continue
         name = names[0]
         if re.search(_RESTORE, clause):
-            new = [c for c in new if c["param"] != name]
-            touched = True
+            edits.append({"param": name, "op": "restore"})
             continue
         if name == "rebound_start":
             dates = re.findall(r"(20\d{2})[-./](\d{1,2})(?!\d)", clause) or re.findall(MONTH, clause)
@@ -203,17 +245,30 @@ def parse_conditions(q, ctx, catalog, year):
                     if not value.is_integer():
                         raise ValueError("반납 기간은 정수 개월로 지정해 주십시오.")
                     value = int(value)
-        if op == "set":
-            new = [c for c in new if c["param"] != name]
-        new.append({"param": name, "op": op, "value": value})
-        touched = True
+        edits.append({"param": name, "op": op, "value": value})
+    return edits
+
+
+def _apply_edits(previous, edits, catalog, scenario_id):
+    """복원은 대화 상태에서 처리하고, 도구로 전달할 set·mult만 남긴다."""
+    new = list(previous)
+    for edit in edits:
+        if edit["op"] == "restore_all":
+            new.clear()
+            continue
+        if edit["op"] in ("set", "restore"):
+            new = [c for c in new if c["param"] != edit["param"]]
+        if edit["op"] != "restore":
+            new.append(edit)
     band_changes = [change for change in new if change["param"] == "band_pct"]
-    if touched and band_changes:
+    if band_changes:
         # 발주시차를 기다리는 동안에도 실제 판정과 같은 시나리오별 범위 검사를 거친 값만 보관한다.
+        known = {p["param"]: p for p in catalog["parameters"]}
         doc = {"parameters": known, "scenarios": catalog["scenarios"]}
         try:
-            for scenario in doc["scenarios"]:
-                scenarios.effective_params(scenario["id"], band_changes, doc)
+            ids = [scenario_id] if scenario_id else [s["id"] for s in doc["scenarios"]]
+            for sid in ids:
+                scenarios.effective_params(sid, band_changes, doc)
         except scenarios.ScenarioError as exc:
             # 검증기가 거절한 실제 폭에는 배수로 변경한 결과도 포함됩니다.
             outside = re.fullmatch(r"'band_pct' 값 (\S+)이\(가\) 허용 범위 .+ 밖입니다", str(exc))
@@ -225,4 +280,4 @@ def parse_conditions(q, ctx, catalog, year):
                 ) from exc
             reason = str(exc).replace("'band_pct'", "판정 폭(%)")
             raise scenarios.ScenarioError(f"{reason}. 범위 안의 판정 폭을 입력해 주십시오.") from exc
-    return new, touched
+    return new

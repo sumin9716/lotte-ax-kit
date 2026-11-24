@@ -43,33 +43,36 @@ def _index_text(index, limits, bounds):
     return str(index)
 
 
-def _comparison(rows, all_rows, lead):
-    action = rows[0]["action_now"]
-    clauses = []
-    for (start, end, band, high, low), members in _groups(
-        rows, "window_start", "window_end", "band_pct", "advance_threshold", "reduce_threshold"
-    ).items():
-        limits = {"앞당김": (high,), "유지": (high, low), "축소": (low,)}[action]
-        indices = [r["window_index"] for r in members]
-        bounds = [_limit_text(limit, indices) for limit in limits]
-        values = []
-        for (index,), matching in _groups(members, "window_index").items():
-            shown = _index_text(index, limits, bounds)
-            values.append((_names(matching, all_rows), shown))
-        if len(values) == 1:
-            name, shown = values[0]
-            averages = f"{name}의 석 달 평균지수는 {shown}이며,"
-        else:
-            averages = "석 달 평균지수는 " + ", ".join(f"{name} {shown}" for name, shown in values) + "이며, 모두"
-        if action == "유지":
-            relation = f"앞당김 기준선 {bounds[0]}보다 낮고 축소 기준선 {bounds[1]}보다 높아"
-        elif action == "앞당김":
-            relation = f"앞당김 기준선 {bounds[0]} 이상이라"
-        else:
-            relation = f"축소 기준선 {bounds[0]} 이하라"
-        clauses.append(f"발주시차 {lead}개월로 정한 {start}~{end} 생산 구간에서 "
-                       f"{averages} 판정 폭 {band}%의 {relation}")
-    return ", ".join(clauses) + f" {action}입니다."
+def _comparisons(rows, lead):
+    lines = []
+    for (start, end), window in _groups(rows, "window_start", "window_end").items():
+        if start and end:
+            scope = "" if len(window) == len(rows) else _names(window, rows) + "의 "
+            lines.append(f"발주시차가 {lead}개월일 때 {scope}대상 생산 기간은 {start}~{end}입니다.")
+        for (action, band, high, low), members in _groups(
+            window, "action_now", "band_pct", "advance_threshold", "reduce_threshold"
+        ).items():
+            limits = {"앞당김": (high,), "유지": (high, low), "축소": (low,)}[action]
+            indices = [row["window_index"] for row in members]
+            bounds = [_limit_text(limit, indices) for limit in limits]
+            for (index,), matching in _groups(members, "window_index").items():
+                shown = _index_text(index, limits, bounds)
+                lines.append(f"{_names(matching, rows)}의 석 달 평균지수는 {shown}입니다.")
+            if action == "유지":
+                relation = f"앞당김 기준선 {bounds[0]}보다 낮고 축소 기준선 {bounds[1]}보다 높아"
+            elif action == "앞당김":
+                relation = f"앞당김 기준선 {bounds[0]} 이상이므로"
+            else:
+                relation = f"축소 기준선 {bounds[0]} 이하이므로"
+            conclusion = f"{relation} {action}입니다."
+            sentence = f"판정 폭 {band}%에서 {conclusion}"
+            # 경계 근처에서 소수를 길게 읽을 때는 적용한 폭을 먼저 말한다.
+            if len(sentence) > 60:
+                lines.append(f"판정 폭 {band}%를 적용했습니다.")
+                lines.append(conclusion)
+            else:
+                lines.append(sentence)
+    return lines
 
 
 def _observations(result):
@@ -77,52 +80,51 @@ def _observations(result):
     names = {row["id"]: row["label"] for row in rows}
     narrowed = [_AXIS_NAMES.get(a["param"], a["label"]) for a in axes if a["status"] == "관측으로 좁혀짐"]
     tied = [group for group in result["indistinguishable"] if len(group) > 1]
+    lines = []
     if not narrowed:
-        observation = "현재 실적으로 좁힐 수 있는 가정이 없으며"
+        lines.append("현재 실적으로 좁힐 수 있는 가정이 없습니다.")
     elif len(tied) == 1 and set(tied[0]) == names.keys():
-        common = "·".join(narrowed) + "에 적용한 값"
+        lines.append(f"{'·'.join(narrowed)}에 적용한 값은 모든 시나리오에서 같습니다.")
         if not all(row["compatible"] for row in rows):
-            observation = common + "은 시나리오마다 같고 관측 기준값과 차이가 있으며"
-        elif result["decision"]["now"] == "갈림":
-            dependency = "평균지수" if len({r["band_pct"] for r in rows}) == 1 else "판정 조건"
-            observation = common + f"이 같아도 시나리오별 {dependency}에 따라 판정이 갈리며"
-        else:
-            observation = common + "이 같아 현재 실적으로는 시나리오를 구분할 수 없고"
-    elif tied:
-        groups = ["·".join(f"‘{names[sid]}’" for sid in group) for group in tied]
-        observation = "관측으로 좁힌 가정의 적용값은 " + ", ".join(groups) + "의 각 묶음 안에서 같으며"
+            lines.append("적용한 값과 관측 기준값에 차이가 있습니다.")
+        lines.append("지금까지의 실적으로는 시나리오를 서로 구분할 수 없습니다.")
     else:
-        observation = "관측으로 좁힌 가정의 적용값이 시나리오마다 다르며"
+        for group in tied:
+            labels = "·".join(f"‘{names[sid]}’" for sid in group)
+            lines.append(f"{labels}에는 관측으로 좁힌 가정의 적용값이 같습니다.")
+        if not tied:
+            lines.append("관측으로 좁힌 가정의 적용값이 시나리오마다 다릅니다.")
+    if result["decision"]["now"] == "갈림":
+        lines.append("이번 발주 판정은 시나리오에 따라 갈립니다.")
 
     pending = [a for a in axes if a["status"] == "구분 불가" and a["distinguishable_from"]]
     if pending:
         release = min(a["distinguishable_from"] for a in pending)
         labels = [_AXIS_NAMES.get(a["param"], a["label"]) for a in pending if a["distinguishable_from"] == release]
         which = "·".join(labels[:2])
-        evidence = f"{which} 가정을 대조할 첫 실적은 {release}에 공표되며"
+        lines.append(f"{which} 가정은 {release}에 공표되는 실적부터 대조할 수 있습니다.")
     else:
-        evidence = "가정을 대조할 첫 실적의 공표월은 제시되지 않았으며"
+        lines.append("가정을 대조할 첫 실적의 공표월은 제시되지 않았습니다.")
     pairs = [p["data_available"] for p in result["distinguishable_from"] if p["data_available"]]
-    timing = (f"전망 경로 간 월별 지수 차이가 판정 폭을 처음 넘는 달의 실적은 {min(pairs)}에 공표됩니다"
-              if pairs else "계산 기간에는 월별 지수 차이가 판정 폭을 넘는 시나리오 쌍이 없습니다")
-    return f"{observation}, {evidence} {timing}."
+    if pairs:
+        lines.append(f"시나리오 간 월별 지수 차이가 판정 폭을 처음 넘는 달의 실적은 {min(pairs)}에 공표됩니다.")
+    else:
+        lines.append("계산 기간에는 월별 지수 차이가 판정 폭을 넘는 시나리오 쌍이 없습니다.")
+    return lines
 
 
 def _reductions(rows):
     starts = [row for row in rows if row["reduce_order_from"]]
-    first_orders = [f"{_names(group, rows)}의 첫 축소 발주월은 {month}"
-                    for (month,), group in _groups(starts, "reduce_order_from").items()]
+    lines = [f"{_names(group, rows)}의 첫 축소 발주월은 {month}입니다."
+             for (month,), group in _groups(starts, "reduce_order_from").items()]
     others = [row for row in rows if not row["reduce_order_from"]]
-    if not others:
-        return "이고, ".join(first_orders) + "입니다."
-    checked = []
     for (until,), group in _groups(others, "reduce_checked_until").items():
         who = "나머지 시나리오" if starts and len(group) == len(others) else _names(group, rows)
         if until:
-            checked.append(f"{who}에서 {until} 발주까지 축소 판정이 없")
+            lines.append(f"{who}에서 {until} 발주까지 축소 판정이 없습니다.")
         else:
-            checked.append(f"{who}에서 축소 여부를 검사할 생산 구간이 없")
-    return "이고, ".join([*first_orders, "고, ".join(checked) + "습니다."])
+            lines.append(f"{who}에서 축소 여부를 검사할 생산 구간이 없습니다.")
+    return lines
 
 
 def reason_lines(result: dict) -> list[str]:
@@ -131,24 +133,22 @@ def reason_lines(result: dict) -> list[str]:
         return ["도구에서 판정 결과를 받지 못했습니다.", f"오류 내용은 다음과 같습니다({result['error']})."]
     if result["needs"]:
         labels = {a["param"]: a["label"] for a in result["axes"]}
-        labels["lead_months"] = "발주시차"
-        missing = ", ".join(labels[key] for key in result["needs"])
-        return ["발주 판단을 보류합니다.", f"대상 생산 구간의 평균지수를 구하는 데 필요한 입력은 {missing}입니다."]
+        lines = ["발주 판단을 보류합니다."]
+        for key in result["needs"]:
+            if key == "lead_months":
+                lines.append("대상 생산 기간을 정하려면 발주시차가 필요합니다.")
+            else:
+                lines.append(f"이 기준월에는 ‘{labels[key]}’ 관측값이 없습니다.")
+        return lines
     if result["decision"]["now"] is None:
         return ["발주 판단을 보류합니다.", "해당 발주에 필요한 석 달의 생산 전망을 모두 확보할 수 없습니다."]
 
     rows = result["scenarios"]
-    lines = [_comparison(group, rows, result["lead_months"]) for group in _groups(rows, "action_now").values()]
-    observation = _observations(result)
-    if len(lines) == 3:
-        # 세 판정이 모두 나오면 마지막 판정과 관측 근거를 한 문장으로 연결한다.
-        lines[-1] = lines[-1].removesuffix("입니다.") + "이며, " + observation
-    else:
-        lines.append(observation)
-    if result["decision"]["now"] == "갈림":
-        lines.append("발주시차에 따라 생산 구간이, 판정 폭에 따라 기준선이 달라지며, "
-                     + _reductions(rows))
-    else:
-        lines.append("발주시차를 바꾸면 대상 생산 구간이, 판정 폭을 바꾸면 기준선이 달라집니다.")
-        lines.append(_reductions(rows))
+    if any("window_start" not in row or "window_end" not in row for row in rows):
+        # 생산 구간을 저장하기 전 대화에는 당시 도구의 설명만 인용한다.
+        return [result["decision"]["basis"]]
+    lines = _comparisons(rows, result["lead_months"])
+    lines.extend(_observations(result))
+    lines.append("발주시차를 바꾸면 대상 생산 기간이, 판정 폭을 바꾸면 기준선이 달라집니다.")
+    lines.extend(_reductions(rows))
     return lines

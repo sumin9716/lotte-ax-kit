@@ -20,8 +20,8 @@ def checked_lines(result):
     lines = reason_lines(result)
     assert result == before
     assert reason_lines(before) == lines
-    assert 2 <= len(lines) <= 4
-    assert all(line.endswith(".") for line in lines)
+    assert lines
+    assert all(line.endswith(".") and ". " not in line and len(line) <= 65 for line in lines)
 
     rows = result["scenarios"]
     dates = {value for row in rows for key in ("window_start", "window_end", "reduce_order_from", "reduce_checked_until")
@@ -42,32 +42,40 @@ def checked_lines(result):
 
 
 @pytest.mark.parametrize(("band", "decision", "comparison", "reduction"), [
-    (None, "앞당김", "판정 폭 10%의 앞당김 기준선 110 이상", "첫 축소 발주월은 2027-03"),
+    (None, "앞당김", "판정 폭 10%에서 앞당김 기준선 110 이상", "첫 축소 발주월은 2027-03"),
     (15, "유지", "앞당김 기준선 115보다 낮고 축소 기준선 85보다 높아", "2027-11 발주까지 축소 판정이 없"),
 ])
 def test_demo_explains_the_same_window_with_each_band(band, decision, comparison, reduction):
     result = judgment(2) if band is None else judgment(2, band_pct=band)
     lines = checked_lines(result)
     assert result["decision"]["now"] == decision
-    assert all(text in lines[0] for text in ("발주시차 2개월", "2027-01~2027-03", "112.7", comparison, decision))
-    assert reduction in lines[-1]
-    assert "선구매 비율·반동 시작월" in lines[1] and "2027-06" in lines[1]
+    assert "발주시차가 2개월" in lines[0] and "2027-01~2027-03" in lines[0]
+    assert "모든 시나리오의 석 달 평균지수는 112.7입니다." in lines
+    assert any(comparison in line and line.endswith(decision + "입니다.") for line in lines)
+    assert any(reduction in line for line in lines)
+    assert any("선구매 비율·반동 시작월" in line and "2027-06에 공표" in line for line in lines)
     if band is None:
-        assert "2027-08" in lines[1] and "나머지 시나리오에서 2027-11" in lines[-1]
+        assert any("처음 넘는 달의 실적은 2027-08에 공표" in line for line in lines)
+        assert "나머지 시나리오에서 2027-11" in lines[-1]
     else:
-        assert "판정 폭을 넘는 시나리오 쌍이 없습니다" in lines[1]
+        assert any("판정 폭을 넘는 시나리오 쌍이 없습니다" in line for line in lines)
+
+
+def comparison_for(label, lines):
+    """특정 시나리오의 지수와 바로 이어지는 해당 묶음의 판정 문장을 읽는다."""
+    idx = next(i for i, line in enumerate(lines) if label in line and "석 달 평균지수" in line)
+    return lines[idx], next(line for line in lines[idx+1:] if line.startswith("판정 폭 "))
 
 
 def test_split_groups_each_index_under_its_own_action():
     result = judgment(3, band_pct=8)
     lines = checked_lines(result)
     assert result["decision"]["now"] == "갈림"
-    for row in result["scenarios"]:
-        action_line, = [line for line in lines if line.endswith(row["action_now"] + "입니다.")]
-        assert row["label"] in action_line
-        assert "2027-02~2027-04" in action_line
-    assert "108.9" in lines[0] and "108.02" in lines[0]
-    assert "106.9" in lines[1] and "2027-07" in lines[2]
+    assert "2027-02~2027-04" in lines[0]
+    for row, shown in zip(result["scenarios"], ["108.9", "106.9", "108.9", "108.02"], strict=True):
+        average, conclusion = comparison_for(row["label"], lines)
+        assert shown + "입니다." in average and conclusion.endswith(row["action_now"] + "입니다.")
+    assert any("2027-07에 공표" in line for line in lines)
 
 
 @pytest.mark.parametrize(("lead", "as_of", "required", "absent"), [
@@ -84,13 +92,14 @@ def test_deferred_judgment_explains_only_the_missing_inputs(lead, as_of, require
 @pytest.mark.parametrize(("band", "decision"), [(12.705154, "앞당김"), (12.705155, "유지")])
 def test_boundary_display_preserves_unrounded_order(band, decision):
     result = judgment(2, band_pct=band)
-    first = checked_lines(result)[0]
-    index = Decimal(re.search(r"석 달 평균지수는 ([\d.]+)", first)[1])
-    high = Decimal(re.search(r"앞당김 기준선 ([\d.]+)", first)[1])
+    comparison = " ".join(line for line in checked_lines(result)
+                          if "석 달 평균지수" in line or "판정 폭 " in line or line.startswith("앞당김 기준선"))
+    index = Decimal(re.search(r"석 달 평균지수는 ([\d.]+)", comparison)[1])
+    high = Decimal(re.search(r"앞당김 기준선 ([\d.]+)", comparison)[1])
     assert high == Decimal(str(result["scenarios"][0]["advance_threshold"]))
-    assert result["decision"]["now"] == decision and first.endswith(decision + "입니다.")
+    assert result["decision"]["now"] == decision and comparison.endswith(decision + "입니다.")
     assert index != high and (index > high) == (decision == "앞당김")
-    assert f"{band}%" in first
+    assert f"{band}%" in comparison
 
 
 def test_reduction_under_user_assumptions_uses_the_first_order_month():
@@ -98,8 +107,8 @@ def test_reduction_under_user_assumptions_uses_the_first_order_month():
                       payback_months=6, remaining_excess_rate=0, rebound_start="2027-04")
     lines = checked_lines(result)
     assert result["decision"]["now"] == "축소"
-    assert "89.1" in lines[0] and "축소 기준선 95 이하" in lines[0]
-    assert "관측 기준값과 차이" in lines[1]
+    assert "89.1" in lines[1] and "축소 기준선 95 이하" in lines[2]
+    assert "적용한 값과 관측 기준값에 차이가 있습니다." in lines
     assert "첫 축소 발주월은 2026-11" in lines[-1] and "없" not in lines[-1]
 
 
@@ -125,25 +134,28 @@ def test_one_scenarios_band_is_only_used_for_that_scenario(monkeypatch):
     result = judgment(2)
     lines = checked_lines(result)
     assert result["decision"]["now"] == "갈림"
-    assert "판정 폭 10%" in lines[0] and fast["label"] not in lines[0]
-    assert "판정 폭 15%" in lines[1] and fast["label"] in lines[1]
+    for row in result["scenarios"]:
+        _, conclusion = comparison_for(row["label"], lines)
+        assert f"판정 폭 {row['band_pct']}%" in conclusion
+        assert conclusion.endswith(row["action_now"] + "입니다.")
 
 
-def test_three_different_actions_fit_in_four_sentences():
+def test_three_different_actions_keep_their_own_comparisons():
     result = judgment(3, domestic_share_up=0.1, domestic_share_down=0.5, payback_months=6, band_pct=5)
     lines = checked_lines(result)
     assert {row["action_now"] for row in result["scenarios"]} == {"앞당김", "축소", "유지"}
-    assert len(lines) == 4
     for row in result["scenarios"]:
-        assert any(row["label"] in line and row["action_now"] in line for line in lines[:3])
-    assert "첫 축소 발주월" in lines[-1]
+        _, conclusion = comparison_for(row["label"], lines)
+        assert conclusion.endswith(row["action_now"] + "입니다.")
+    assert any("첫 축소 발주월" in line for line in lines)
 
 
 def test_exact_equality_is_printed_as_equality():
     original = judgment(2)["scenarios"][0]["window_index"]
     result = judgment(2, band_pct=original - 100)
     assert result["scenarios"][0]["advance_threshold"] == original
-    first = checked_lines(result)[0]
-    shown = re.search(r"석 달 평균지수는 ([\d.]+)", first)[1]
-    bound = re.search(r"앞당김 기준선 ([\d.]+)", first)[1]
-    assert Decimal(shown) == Decimal(bound) and first.endswith("앞당김입니다.")
+    comparison = " ".join(line for line in checked_lines(result)
+                          if "석 달 평균지수" in line or "판정 폭 " in line or line.startswith("앞당김 기준선"))
+    shown = re.search(r"석 달 평균지수는 ([\d.]+)", comparison)[1]
+    bound = re.search(r"앞당김 기준선 ([\d.]+)", comparison)[1]
+    assert Decimal(shown) == Decimal(bound) and comparison.endswith("앞당김입니다.")

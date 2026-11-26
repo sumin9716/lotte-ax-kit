@@ -13,3 +13,7 @@ data/raw/*
 .claude/gate_off
 .claude/gate_warnings.log
 .claude/.team_prompt
+# 외부에서 내려받은 도구 스킬과 임시 차트 자료
+.agents/
+.gsk/
+.chart-data-*/

@@ -16,12 +16,13 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, TableStyle
+from reportlab.platypus import KeepTogether, LongTable, Paragraph, SimpleDocTemplate, TableStyle
 
 
 REGULAR, BOLD = "Sense27Nanum", "Sense27NanumBold"
 JAPANESE, OTHER_CJK = "Sense27Japanese", "HeiseiMin-W3"
-INK, ACCENT, MUTED = "#192E3A", "#086B6A", "#516771"
+INK, BLUE, RED = "#192B40", "#064975", "#DA291C"
+MUTED, RULE, PALE_BLUE = "#4F6072", "#CCD7DF", "#F2F6F9"
 MARGIN = 44
 FONT_LOCK = Lock()
 XML_CONTROLS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -67,23 +68,24 @@ def _markup(value):
 
 def _style(name, size, leading, font=REGULAR, color=INK, **kwargs):
     return ParagraphStyle(name, fontName=font, fontSize=size, leading=leading,
-                          textColor=colors.HexColor(color), wordWrap="CJK", **kwargs)
+                          textColor=colors.HexColor(color), splitLongWords=True, **kwargs)
 
 
 STYLES = {
-    "title": _style("ReportTitle", 23, 33, BOLD, spaceAfter=9, keepWithNext=True),
-    "meta": _style("ReportMeta", 8.7, 14, color=MUTED, spaceAfter=12),
-    "heading": _style("ReportHeading", 13, 20, BOLD, ACCENT, spaceBefore=12,
+    "title": _style("ReportTitle", 25, 33, BOLD, spaceAfter=5, keepWithNext=True),
+    "meta": _style("ReportMeta", 8.7, 14, color=MUTED, spaceAfter=8),
+    "heading": _style("ReportHeading", 12.4, 18, BOLD, BLUE, spaceBefore=11,
                       spaceAfter=4, keepWithNext=True),
     "body": _style("ReportBody", 10.2, 16.8, spaceAfter=4),
-    "question": _style("ReportQuestion", 10.1, 16.6, color=MUTED, spaceAfter=5),
-    "decision": _style("ReportDecision", 15, 22, BOLD, ACCENT, spaceAfter=4),
+    "question": _style("ReportQuestion", 10.6, 16.6, spaceAfter=7),
+    "decision_label": _style("ReportDecisionLabel", 10, 15, BOLD, BLUE),
+    "decision": _style("ReportDecision", 18, 25, BOLD),
     "item": _style("ReportItem", 10, 16.5, leftIndent=12, firstLineIndent=-12, spaceAfter=4),
-    "table_title": _style("ReportTableTitle", 13, 19, BOLD, ACCENT),
+    "table_title": _style("ReportTableTitle", 12.4, 18, BOLD, BLUE),
     "header": _style("ReportTableHeader", 9, 12.5, BOLD, "#FFFFFF"),
     "cell": _style("ReportCell", 9, 13),
-    "number": _style("ReportNumber", 9, 13, alignment=TA_RIGHT),
-    "source": _style("ReportSource", 9.2, 14.2, BOLD, spaceBefore=4),
+    "number": _style("ReportNumber", 9, 13, BOLD, BLUE, alignment=TA_RIGHT),
+    "source": _style("ReportSource", 9.4, 14.5, BOLD, spaceBefore=5),
     "source_meta": _style("ReportSourceMeta", 8.5, 13.3, color=MUTED, spaceAfter=3),
 }
 
@@ -109,6 +111,19 @@ def _text(value, style="body"):
     return Paragraph(_markup(value), STYLES[style])
 
 
+def _decision_strip(value, width):
+    strip = LongTable([[_text("판단", "decision_label"), _text(value, "decision")]],
+                      colWidths=[50, width - 50], splitInRow=1, hAlign="LEFT")
+    strip.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(PALE_BLUE)),
+        ("LINEBEFORE", (0, 0), (0, -1), 2.6, colors.HexColor(RED)),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 11), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+    ]))
+    return strip
+
+
 def _table(title, columns, rows, width):
     """Reserve more space for narrative columns while keeping numeric columns compact."""
     weights = []
@@ -127,9 +142,9 @@ def _table(title, columns, rows, width):
     table = LongTable(matrix, colWidths=widths, repeatRows=2, splitByRow=1, splitInRow=1, hAlign="LEFT")
     table.setStyle(TableStyle([
         ("SPAN", (0, 0), (-1, 0)),
-        ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#244957")),
-        ("ROWBACKGROUNDS", (0, 2), (-1, -1), [colors.white, colors.HexColor("#F2F6F6")]),
-        ("LINEBELOW", (0, -1), (-1, -1), .6, colors.HexColor("#ABBFC1")),
+        ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor(BLUE)),
+        ("ROWBACKGROUNDS", (0, 2), (-1, -1), [colors.white, colors.HexColor(PALE_BLUE)]),
+        ("LINEBELOW", (0, -1), (-1, -1), .6, colors.HexColor(RULE)),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 7), ("RIGHTPADDING", (0, 0), (-1, -1), 7),
         ("TOPPADDING", (0, 1), (-1, -1), 3), ("BOTTOMPADDING", (0, 1), (-1, -1), 3),
@@ -141,19 +156,25 @@ def _table(title, columns, rows, width):
 
 def _page(canvas, doc):
     width, height = doc.pagesize
+    edge = MARGIN + 6  # Platypus frame's six-point inset.
     canvas.saveState()
-    canvas.setFillColor(colors.HexColor(ACCENT))
-    canvas.setFont(BOLD, 10)
-    canvas.drawString(MARGIN, height - 34, "SENSE-27")
+    canvas.setFillColor(colors.HexColor(BLUE))
+    canvas.setFont(BOLD, 11)
+    canvas.drawString(edge, height - 34, "SENSE-27")
     canvas.setFillColor(colors.HexColor(MUTED))
-    canvas.setFont(REGULAR, 9)
-    canvas.drawRightString(width - MARGIN, height - 34, "첨단소재 시장 분석")
-    canvas.setStrokeColor(colors.HexColor("#B7C7CA"))
-    canvas.line(MARGIN, height - 44, width - MARGIN, height - 44)
-    canvas.line(MARGIN, 41, width - MARGIN, 41)
+    canvas.setFont(REGULAR, 8.8)
+    canvas.drawRightString(width - edge, height - 34, "첨단소재 시장 분석")
+    canvas.setStrokeColor(colors.HexColor(RULE))
+    canvas.setLineWidth(.6)
+    canvas.line(edge, height - 44, width - edge, height - 44)
+    canvas.line(edge, 41, width - edge, 41)
+    canvas.setFillColor(colors.HexColor(RED))
+    canvas.rect(edge, height - 45, 31, 2, stroke=0, fill=1)
+    canvas.setFillColor(colors.HexColor(MUTED))
     canvas.setFont(REGULAR, 8)
-    canvas.drawString(MARGIN, 26, "SENSE-27  /  의사결정 보고서")
-    canvas.drawRightString(width - MARGIN, 26, f"{doc.page}")
+    canvas.drawString(edge, 26, "SENSE-27  /  의사결정 보고서")
+    canvas.setFont(BOLD, 8)
+    canvas.drawRightString(width - edge, 26, f"{doc.page}")
     canvas.restoreState()
 
 
@@ -174,7 +195,7 @@ def build_report_pdf(report: dict) -> bytes:
         story.extend([_text("검토 질문", "heading"), _text(report["question"], "question")])
     sections = list(report.get("sections", []))
     if report.get("decision"):
-        story.extend([_text("판단", "heading"), _text(report["decision"], "decision")])
+        story.append(_decision_strip(report["decision"], doc.width - 12))
         conditions = [s for s in sections if s.get("title") == "적용한 발주 조건"]
         sections = [s for s in sections if s.get("title") != "적용한 발주 조건"]
         for section in conditions:
@@ -206,18 +227,20 @@ def build_report_pdf(report: dict) -> bytes:
             story.append(_text(section.get("title") or "상세 내용", "heading"))
             story.extend(_text(item) for item in contents)
     sources = report.get("sources", [])
-    if sources:
-        story.append(_text("자료 출처", "heading"))
+    source_heading = [_text("자료 출처", "heading")] if sources else []
     for source in sources:
         citation = " · ".join(_plain(source.get(k)) for k in ("id", "title") if _plain(source.get(k)))
         details = [_markup(source.get(k)) for k in ("publisher", "period") if _plain(source.get(k))]
         safe = _safe_source(source.get("url"))
         if safe:
             url, hostname = safe
-            details.append(f'<a href={quoteattr(url)} color="{ACCENT}"><u>원문 · {escape(hostname)}</u></a>')
-        if citation:
-            story.append(_text(citation, "source"))
+            details.append(f'<a href={quoteattr(url)} color="{BLUE}"><u>원문 · {escape(hostname)}</u></a>')
+        entry = [_text(citation, "source")] if citation else []
         if details:
-            story.append(Paragraph("  ·  ".join(details), STYLES["source_meta"]))
+            entry.append(Paragraph("  ·  ".join(details), STYLES["source_meta"]))
+        if entry:
+            story.append(KeepTogether(source_heading + entry))
+            source_heading.clear()
+    story.extend(source_heading)
     doc.build(story, onFirstPage=_page, onLaterPages=_page)
     return buf.getvalue()

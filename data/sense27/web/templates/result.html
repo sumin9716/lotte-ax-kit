@@ -1,0 +1,121 @@
+<article class="panel analysis" aria-labelledby="answer-heading">
+  <a href="/overview" hx-get="/overview" class="overview-link">← 시장 개요</a>
+  <header class="answer-top">
+    <div>
+      <p class="section-label">구매 검토 · 분석 기록 {{ selected + 1 }}</p>
+      <h2 id="answer-heading">{{ result.question }}</h2>
+    </div>
+    <a class="download-link" href="/report/{{ turn_ids[selected] }}.pdf">보고서 PDF 다운로드 <span aria-hidden="true">↓</span></a>
+  </header>
+  {% if result.decision %}
+    {% set decision = result.decision %}
+    <section class="decision-summary" aria-labelledby="decision-title">
+      <div class="decision-heading">
+        <h3 id="decision-title">{{ decision.order_month }} 발주 · ABS 공급 준비</h3>
+        <p class="meta">{{ decision.observed }} 생산 실적 기준 · 발주시차 {{ decision.lead }}개월 · {{ decision.scenarios }}개 시나리오</p>
+      </div>
+      <p class="decision-outcome">
+        {% if decision.before and decision.before != decision.now %}
+          <span class="decision-before" aria-label="직전 판정 {{ decision.before }}">{{ decision.before }}</span>
+          <span class="decision-arrow" aria-hidden="true">→</span>
+        {% endif %}
+        <strong class="decision-now" aria-label="이번 판정 {{ decision.now }}">{{ decision.now }}</strong>
+        {% if decision.before == decision.now %}<small class="metric-state">직전과 같은 판정</small>{% endif %}
+      </p>
+      {% if decision.caption %}<p class="decision-caption">{{ decision.caption }}</p>{% endif %}
+      {% if decision.metrics %}
+        <dl class="decision-metrics">
+          {% for metric in decision.metrics %}<div class="decision-metric">
+            <dt>{{ metric.label }}</dt>
+            <dd>{% if metric.before %}<span class="metric-before">{{ metric.before }}</span> <span class="metric-arrow" aria-label="에서">→</span> {% endif %}<strong>{{ metric.value }}</strong>
+              {% if metric.state %}<small class="metric-state">{{ metric.state }}</small>{% endif %}
+              {% if metric.is_range %}<small class="metric-state">시나리오별 범위</small>{% endif %}
+            </dd>
+          </div>{% endfor %}
+        </dl>
+      {% endif %}
+      <p class="decision-window">대상 생산 기간 {% if decision.old_window %}{{ decision.old_window }} → {% endif %}{{ decision.window }}</p>
+      {% if decision.conditions %}
+        <p class="decision-window">{% for row in decision.conditions %}{{ row['항목'] }} {{ row['직전 판정'] }} → {{ row['이번 판정'] }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+      {% endif %}
+    </section>
+  {% endif %}
+  {% if result.comparison %}
+    {% set compare = result.comparison %}
+    <details class="compare disclosure">
+      <summary>직전 판정과 비교</summary>
+      <p class="meta">분석 기록 {{ compare.previous_number + 1 }} → {{ selected + 1 }} · {{ compare.order_month }} 발주 · {{ compare.as_of }} 실적 기준 · {{ compare.scope }}</p>
+      <div class="table-scroll" tabindex="0" aria-label="직전·이번 판정 비교 표">
+        <table>
+          <thead><tr><th scope="col">항목</th><th scope="col">직전 판정</th><th scope="col">이번 판정</th></tr></thead>
+          <tbody>{% for row in compare.rows %}
+            <tr {% if row['직전 판정'] != row['이번 판정'] %}class="changed"{% endif %}><th scope="row">{{ row['항목'] }}</th><td>{{ row['직전 판정'] }}</td><td>{{ row['이번 판정'] }}</td></tr>
+          {% endfor %}</tbody>
+        </table>
+      </div>
+    </details>
+  {% endif %}
+  {% if result.decision %}
+    <details class="judgment-detail disclosure">
+      <summary>시나리오별 판정과 계산 기준</summary>
+      <div class="answer-prose">{{ result.answer_html }}</div>
+    </details>
+  {% else %}
+    <div class="answer-prose">{{ result.answer_html }}</div>
+  {% endif %}
+  {% if result.counter_cards %}
+    <section class="counter" aria-labelledby="counter-heading">
+      <h3 id="counter-heading">반대 근거 살펴보기</h3>
+      {% for card in result.counter_cards %}
+        <details class="evidence-card">
+          <summary>
+            <span><span class="source-id">{{ card.id }}</span><span class="source-publisher">{{ card.publisher }}</span><span class="claim">{{ card.claim }}</span></span>
+          </summary>
+          <div class="evidence-body">
+            <dl class="facts">
+              {% if card.date %}<div><dt>게시일</dt><dd>{{ card.date }}</dd></div>{% endif %}
+              {% if card.period %}<div><dt>자료 기간</dt><dd>{{ card.period }}</dd></div>{% endif %}
+              {% if card.kind %}<div><dt>근거 유형</dt><dd>{{ card.kind }}</dd></div>{% endif %}
+              {% if card.verification %}<div><dt>확인 상태</dt><dd>{{ card.verification }}</dd></div>{% endif %}
+            </dl>
+            {% if card.notes %}<p>{{ card.notes }}</p>{% endif %}
+            {% if card.url %}<a class="source-link" href="{{ card.url }}" target="_blank" rel="noopener noreferrer">{{ card.title or '원문 보기' }} ↗</a>
+            {% elif card.title %}<p class="small">{{ card.title }}</p>{% endif %}
+          </div>
+        </details>
+      {% endfor %}
+    </section>
+  {% endif %}
+  {% for projection in result.projection_tables %}
+    <details class="disclosure">
+      <summary>{{ projection.title }}</summary>
+      <div class="table-scroll" tabindex="0" aria-label="{{ projection.title }}">
+        <table>
+          <thead><tr>{% for column in projection.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+          <tbody>{% for row in projection.rows %}<tr>{% for value in row %}{% if loop.first %}<th scope="row">{{ value }}</th>{% else %}<td>{{ value }}</td>{% endif %}{% endfor %}</tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    </details>
+  {% endfor %}
+  {% if result.sources %}
+    <details class="disclosure">
+      <summary>조회한 근거와 출처</summary>
+      <ul class="sources-list">
+        {% for source in result.sources %}
+          <li>
+            <span class="source-id">{{ source.id }}</span> {{ source.publisher }}
+            {% if source.url %}<a class="source-link" href="{{ source.url }}" target="_blank" rel="noopener noreferrer">{{ source.title or '원문 보기' }} ↗</a>{% else %}<span>{{ source.title }}</span>{% endif %}
+            {% if source.period %}<small>{{ source.period }}</small>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </details>
+  {% endif %}
+  {% if result.supplement_html %}
+    <details class="disclosure"><summary>추가 조회 결과와 출처</summary><div class="answer-prose">{{ result.supplement_html }}</div></details>
+  {% endif %}
+  <footer class="response-meta">
+    <span>{{ 'Claude API 응답' if result.provider == 'anthropic' else '오프라인 분석' }}{% if result.model %} · {{ result.model }}{% endif %}</span>
+    {% if result.note %}<p>{{ result.note }}</p>{% endif %}
+  </footer>
+</article>

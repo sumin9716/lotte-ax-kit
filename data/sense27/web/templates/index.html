@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071d49">
+  <title>SENSE-27 · 첨단소재 글로벌 시장 분석</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js" defer></script>
+  <script>
+    document.addEventListener("htmx:load", () => {
+      document.documentElement.classList.add("has-htmx");
+    }, {once: true});
+  </script>
+</head>
+<body hx-history="false">
+  <a class="skip-link" href="#workspace">분석 화면으로 건너뛰기</a>
+  <header class="masthead">
+    <div class="page-width masthead-inner">
+      <div class="company"><span class="company-name"><strong>LOTTE</strong> Chemical</span><span class="challenge">LOTTE AX CHALLENGE</span></div>
+      <a href="/" class="brand" aria-label="SENSE-27 홈">SENSE<span>-</span>27</a>
+    </div>
+  </header>
+  {% include "workspace.html" %}
+</body>
+</html>

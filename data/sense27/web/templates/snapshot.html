@@ -1,0 +1,63 @@
+<section class="panel signals" aria-labelledby="signals-heading">
+  <div class="panel-bar">
+    <h2 id="signals-heading">최근 시장 신호</h2>
+    {% if snapshot.period %}<span class="meta">{{ snapshot.period }} 생산 실적 기준</span>{% endif %}
+  </div>
+  {% if snapshot.error %}<p class="notice">{{ snapshot.error }}</p>{% endif %}
+  {% if snapshot.metrics %}
+    <dl class="metric-grid">
+      {% for metric in snapshot.metrics %}
+        <div class="metric">
+          <dt>{{ metric.label }}</dt>
+          <dd>{{ metric.value }}{% if metric.unit %}<small>{{ metric.unit }}</small>{% endif %}</dd>
+          {% if metric.description %}<dd class="metric-note">{{ metric.description }}</dd>{% endif %}
+        </div>
+      {% endfor %}
+    </dl>
+  {% endif %}
+</section>
+{% if snapshot.ensemble %}
+  {% set forecast = snapshot.ensemble %}
+  <section class="panel forecast" aria-labelledby="forecast-heading">
+    <h2 id="forecast-heading">2027년 일본 생산량</h2>
+    <p class="meta">일본 내 4.0kW 이하 분리형 에어컨 실내기{% if forecast.through %} · {{ forecast.through }} 실적까지 반영{% endif %}</p>
+    <div class="forecast-data">
+      <div class="annual">
+        <span>연간 예상 생산량</span>
+        <strong>{{ forecast.annual }}<small>대</small></strong>
+      </div>
+      {% if forecast.months %}
+        <figure class="production-chart" aria-label="월별 예상 생산량. 아래 월별 생산 전망에서 수치를 확인할 수 있습니다.">
+          <div class="chart-bars" aria-hidden="true">{% for month in forecast.months %}<i style="height: {{ month.percent }}%" title="{{ month.label }} {{ month.value }}대"></i>{% endfor %}</div>
+          <figcaption><span>{{ forecast.months[0].label }}</span><span>월별 예상 생산량</span><span>{{ forecast.months[-1].label }}</span></figcaption>
+        </figure>
+      {% endif %}
+    </div>
+    {% if forecast.months %}
+      <details class="disclosure">
+        <summary>월별 생산 전망</summary>
+        <div class="month-grid">
+          {% for month in forecast.months %}
+            <div class="month"><span>{{ month.label }}</span><meter min="0" max="100" value="{{ month.percent }}" aria-label="{{ month.label }} 예상 {{ month.value }}대"></meter><strong>{{ month.value }}대</strong></div>
+          {% endfor %}
+        </div>
+      </details>
+    {% endif %}
+    <details class="disclosure">
+      <summary>혼합 비중과 검증 오차</summary>
+      <dl class="facts">
+        <div><dt>모델 비중</dt><dd>{{ forecast.weights }}</dd></div>
+        <div><dt>검증 기간</dt><dd>{{ forecast.evaluation_months }}개월</dd></div>
+        <div><dt>물량가중 절대오차율</dt><dd>혼합 {{ forecast.ensemble_wape }}% · 계절 평균 {{ forecast.seasonal_wape }}%</dd></div>
+      </dl>
+    </details>
+  </section>
+{% endif %}
+{% if snapshot.scenarios %}
+  <details class="panel disclosure scenario-guide">
+    <summary>2027년 생산 시나리오와 가정</summary>
+    <dl class="facts">
+      {% for scenario in snapshot.scenarios %}<div><dt>{{ scenario.label }}</dt><dd>{{ scenario.story }}</dd></div>{% endfor %}
+    </dl>
+  </details>
+{% endif %}

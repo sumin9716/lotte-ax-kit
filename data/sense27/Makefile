@@ -1,7 +1,8 @@
 PY ?= $(or $(firstword $(wildcard .venv/bin/python ../../.venv/bin/python)),python3)
+WEB_PORT ?= 8502
 export PYTHONPATH := src
 
-.PHONY: check validate test accept strict demo numbers app eval backtest regression verify
+.PHONY: check validate test accept strict demo numbers app web eval backtest regression verify
 check: validate test          ## 병합 전 필수 게이트 (지금 통과한다)
 
 validate:
@@ -24,6 +25,9 @@ numbers:                      ## docs/06 데이터 노트의 숫자 다시 계�
 
 app:
 	$(PY) -m streamlit run ui/app.py
+
+web:                         ## FastAPI·HTMX 화면 (로컬 단일 프로세스)
+	$(PY) -m uvicorn web.app:app --host 127.0.0.1 --port $(WEB_PORT)
 
 eval:
 	$(PY) evals/run_evals.py

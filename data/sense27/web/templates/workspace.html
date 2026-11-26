@@ -1,0 +1,140 @@
+{% macro scope_fields() %}
+<div class="scope-fields">
+  <form method="post" action="/market" hx-post="/market" hx-trigger="change, submit">
+    <label for="market-select">국가·지역</label>
+    <div class="select-action">
+      <select id="market-select" name="market">
+        <option value="" {% if not market %}selected{% endif %}>국가·지역 선택</option>
+        {% for name in markets %}<option value="{{ name }}" {% if name == market %}selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+      <button class="apply-button" type="submit" aria-label="국가·지역 적용">적용</button>
+    </div>
+  </form>
+  <form method="post" action="/product" hx-post="/product" hx-trigger="change, submit">
+    <label for="product-select">분석 품목</label>
+    <div class="select-action">
+      <select id="product-select" name="product" {% if not market %}disabled{% endif %}>
+        <option value="" {% if not product %}selected{% endif %}>{{ '품목 선택' if market else '국가·지역을 먼저 선택하세요' }}</option>
+        {% for name in products %}<option value="{{ name }}" {% if name == product %}selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+      <button class="apply-button" type="submit" aria-label="분석 품목 적용" {% if not market %}disabled{% endif %}>적용</button>
+    </div>
+  </form>
+</div>
+{% endmacro %}
+
+{% macro ask_shortcut(label, prompt, featured=false) %}
+<form action="/ask" method="post" hx-post="/ask" hx-indicator="#ask-progress" hx-swap="outerHTML show:#workspace:top">
+  <input type="hidden" name="question" value="{{ prompt }}">
+  <input type="hidden" name="request_token" value="{{ request_token }}">
+  <button type="submit" class="{{ 'featured-question' if featured else 'quick-button' }}" title="{{ prompt }}">{{ label }} <span aria-hidden="true">{{ '↗' if featured else '→' }}</span></button>
+</form>
+{% endmacro %}
+
+<main id="workspace" class="page-width {{ 'is-active' if active else 'is-landing' }}" tabindex="-1"
+      hx-target="#workspace" hx-swap="outerHTML" hx-sync="#workspace:drop"
+      hx-disabled-elt="#workspace select, #workspace textarea, #workspace button">
+  {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+  {% if not active %}
+    <header class="landing-head">
+      <div class="landing-copy">
+        <p class="section-label">첨단소재 수요예측</p>
+        <h1>글로벌 시장 분석</h1>
+        <p class="lede">공개 통계로 국가와 품목별 생산·판매 변화를 읽고,<br class="desktop-break"> 소재 공급을 준비할 시점을 판단하세요.</p>
+      </div>
+    </header>
+    <section class="panel scope-panel" aria-labelledby="scope-heading">
+      <header class="scope-heading"><h2 id="scope-heading">분석 대상 선택</h2><p>국가·지역을 고른 뒤 품목을 선택하세요.</p></header>
+      <div class="scope-controls">{{ scope_fields() }}
+      {% if not market %}
+        <form class="scope-status" method="post" action="/market" hx-post="/market">
+          <input type="hidden" name="market" value="일본">
+          현재 분석 가능한 국가·지역 <button type="submit" class="scope-shortcut">일본 선택 <span aria-hidden="true">→</span></button>
+        </form>
+      {% elif not product and market == '일본' %}
+        <form class="scope-status" method="post" action="/product" hx-post="/product">
+          <input type="hidden" name="product" value="가정용 에어컨">
+          일본에서 현재 분석 가능한 품목 <button type="submit" class="scope-shortcut">가정용 에어컨 선택 <span aria-hidden="true">→</span></button>
+        </form>
+      {% elif not product %}
+        <p class="scope-status"><strong>{{ market }}</strong> 시장은 현재 서비스 준비 중입니다.</p>
+      {% else %}
+        <p class="scope-status"><strong>{{ market }} · {{ product }}</strong> 현재 서비스 준비 중입니다.</p>
+      {% endif %}</div>
+    </section>
+  {% else %}
+    <header class="active-head">
+      <div>
+        <p class="section-label">{{ market }} <span aria-hidden="true">/</span> {{ product }}</p>
+        <h1>에어컨 생산과 ABS 공급</h1>
+      </div>
+      {{ scope_fields() }}
+    </header>
+    <div class="dashboard">
+      <div class="dashboard-main">
+        {% if result %}
+          {% include "result.html" %}
+        {% else %}
+          {% include "snapshot.html" %}
+        {% endif %}
+      </div>
+      <aside class="dashboard-rail" aria-label="분석 질문과 기록">
+        <section class="panel composer" aria-labelledby="question-heading">
+          <h2 id="question-heading">분석 질문</h2>
+          {% if quick_questions %}
+          <div class="quick-questions">
+            {% if selected is not none and selected + 1 < history|length %}
+              <h3>최근 대화에 이어 질문</h3>
+              <a class="latest-link" href="/turn/{{ turn_ids[-1] }}" hx-get="/turn/{{ turn_ids[-1] }}">최근 대화로 돌아가기</a>
+            {% else %}
+              <h3>현재 대화의 추천 질문</h3>
+            {% endif %}
+            <div class="quick-grid">
+              {% for label, prompt in quick_questions %}
+                {{ ask_shortcut(label, prompt, loop.first) }}
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+          <form class="freeform" action="/ask" method="post" hx-post="/ask" hx-indicator="#ask-progress" hx-swap="outerHTML show:#workspace:top">
+            <input type="hidden" name="request_token" value="{{ request_token }}">
+            <label for="question-input">직접 질문하기</label>
+            <textarea id="question-input" name="question" rows="3" maxlength="4000" required placeholder="궁금한 점이나 비교할 조건을 입력하세요."></textarea>
+            <button type="submit" class="primary submit-question">질문 보내기 <span aria-hidden="true">↑</span></button>
+          </form>
+          <div class="request-status htmx-indicator" id="ask-progress" role="status">자료 조회와 계산 결과를 확인하고 있습니다…</div>
+          <form class="mode-form" action="/mode" method="post" hx-post="/mode" hx-trigger="change, submit">
+            <label for="mode-select">응답 방식</label>
+            <div class="select-action">
+              <select id="mode-select" name="mode">
+                <option value="offline" {% if mode == 'offline' %}selected{% endif %}>오프라인</option>
+                <option value="anthropic" {% if mode == 'anthropic' %}selected{% endif %} {% if not has_key %}disabled{% endif %}>Claude{% if not has_key %} · API 키 필요{% endif %}</option>
+              </select>
+              <button type="submit" class="apply-button" aria-label="응답 방식 적용">적용</button>
+            </div>
+            {% if mode == 'anthropic' and model %}<p class="small mode-note">{{ model }}</p>{% endif %}
+          </form>
+        </section>
+        {% if history %}
+          <nav class="panel history" aria-labelledby="history-heading">
+            <div class="panel-bar">
+              <h2 id="history-heading">대화 기록</h2>
+              <form action="/reset" method="post" hx-post="/reset">
+                <input type="hidden" name="request_token" value="{{ request_token }}">
+                <button type="submit" class="text-button">새 대화</button>
+              </form>
+            </div>
+            <ol reversed>
+              {% for question in history|reverse %}
+                {% set number = history|length - loop.index %}
+                <li><a href="/turn/{{ turn_ids[number] }}" hx-get="/turn/{{ turn_ids[number] }}" {% if selected == number %}aria-current="step"{% endif %}>
+                  <span class="turn-num">{{ '%02d'|format(number+1) }}</span><span>{{ question }}</span>
+                </a></li>
+              {% endfor %}
+            </ol>
+          </nav>
+        {% endif %}
+      </aside>
+    </div>
+  {% endif %}
+</main>

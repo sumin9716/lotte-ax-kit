@@ -5,7 +5,7 @@ from . import series
 from .agent_views import _assumption_value
 
 
-def _completed_judgment(turn):
+def completed_judgment(turn):
     for call in turn.get("reply", {}).get("trace", []):
         # 조건 변경에는 판정에 앞서 허용 가정을 조회하는 단계가 있다.
         if call.get("tool") == "list_scenarios":
@@ -31,7 +31,7 @@ def _specified_assumptions(call):
     return {param: " → ".join(steps) for param, steps in values.items()}
 
 
-def _production_window(order_month, lead):
+def production_window(order_month, lead):
     start = series.shift(series.parse_ym(order_month), lead)
     return f"{series.ym(start)} ~ {series.ym(series.shift(start, 2))}"
 
@@ -40,11 +40,11 @@ def judgment_comparison(turns, number):
     """선택한 턴과 직전 완료 판정의 같은 실적·발주월·시나리오를 대조한다. 턴 번호는 0부터 센다."""
     if not 0 < number < len(turns):
         return None
-    current = _completed_judgment(turns[number])
+    current = completed_judgment(turns[number])
     if current is None:
         return None
     for previous_number in range(number - 1, -1, -1):
-        previous = _completed_judgment(turns[previous_number])
+        previous = completed_judgment(turns[previous_number])
         if previous is not None:
             break
     else:
@@ -70,7 +70,7 @@ def judgment_comparison(turns, number):
     if old_lead is not None and new_lead is not None:
         add("발주시차", f"{old_lead}개월", f"{new_lead}개월")
         if old_lead != new_lead:
-            add("대상 생산 기간", _production_window(order_month, old_lead), _production_window(order_month, new_lead))
+            add("대상 생산 기간", production_window(order_month, old_lead), production_window(order_month, new_lead))
     before_inputs, after_inputs = _specified_assumptions(previous), _specified_assumptions(current)
     labels = {a["param"]: a["label"] for a in new.get("axes", [])}
     for param in dict.fromkeys([*before_inputs, *after_inputs]):

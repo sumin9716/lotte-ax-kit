@@ -5,12 +5,11 @@ import json
 import logging
 import re
 import sys
+from html import escape
 from inspect import signature
 from pathlib import Path
 from urllib.parse import quote
 
-import altair as alt
-import pandas as pd
 import streamlit as st
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -42,8 +41,10 @@ TOOL_NAMES = {
 VERIFICATION = {"brief": "대회 브리핑", "snippet_only": "검색 결과 발췌 · 원문 재확인 전",
                 "page_fetched": "원문 열람", "verified_2pass": "독립 재검증 완료"}
 KIND = {"FACT": "사실", "ESTIMATE": "추정", "ASSUMPTION": "가정"}
-COLORS = ["#235b9b", "#c16b37", "#338776", "#805494"]
+COLORS = ["#064975", "#DA291C", "#337765", "#50617B"]
 REPORT_FORMAT_VERSION = 2
+LEAD_EXAMPLE = "발주시차가 두 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"
+BAND_EXAMPLE = "판정 폭을 15%로 바꾸면 지금 발주는?"
 
 # 1.40의 표 width는 픽셀만 받으며, 차트·버튼에는 width 인자가 없다.
 STRETCH = {"width": "stretch"}
@@ -56,25 +57,63 @@ TABLE_WIDTH = STRETCH if signature(st.dataframe).parameters["width"].default == 
 def workspace_style():
     st.html("""
     <style>
-    [data-testid="stMainBlockContainer"] {max-width: 68rem; padding-top: 2rem;}
-    [data-testid="stSidebar"] h2 {letter-spacing: -.04em;}
-    .st-key-global-intro h1, .st-key-japan-intro h1 {letter-spacing: -.045em; line-height: 1.18;}
+    :root {
+        --sense-ink: #172b40; --sense-muted: #425a70; --sense-blue: #064975;
+        --sense-red: #DA291C; --sense-red-hover: #ac2118;
+        --sense-line: #cfdae2; --sense-paper: #fff; --sense-sky: #f2f7fb;
+    }
+    [data-testid="stMainBlockContainer"] {max-width: 74rem; padding-top: 2.25rem;}
+    [data-testid="stSidebar"] {border-inline-end: 1px solid var(--sense-line);}
+    [data-testid="stSidebar"] h2 {letter-spacing: -.04em; border-left: 4px solid var(--sense-red); padding-left: .65rem;}
+    [data-testid="stMain"] :is(h1,h2,h3) {letter-spacing: -.035em; word-break: keep-all;}
+    [data-testid="stMain"] p {overflow-wrap: anywhere;}
     .st-key-global-intro, .st-key-japan-intro {
-        border-top: 4px solid #bd263e; padding-top: .8rem;
+        background: var(--sense-ink); color: white; border-top: 4px solid var(--sense-red);
+        border-radius: .75rem; padding: clamp(1.25rem, 3vw, 2.5rem);
     }
-    .st-key-result-actions {border-inline-start: 4px solid #bd263e;}
-    .st-key-market-signals [data-testid="stMetric"] {
-        background: var(--secondary-background-color); border-radius: .5rem; padding: .85rem 1rem;
+    :is(.st-key-global-intro,.st-key-japan-intro) h1 {
+        color: white; font-size: clamp(2rem, 4vw, 3.1rem); line-height: 1.14; padding: 0;
     }
-    .st-key-market-signals [data-testid="stMetricValue"] {font-variant-numeric: tabular-nums;}
+    :is(.st-key-global-intro,.st-key-japan-intro) p {color: #edf4f9; line-height: 1.55;}
+    :is(.st-key-global-intro,.st-key-japan-intro) [data-testid="stCaptionContainer"] p {
+        color: #b9d7ec; font-weight: 650;
+    }
+    .st-key-market-signals [data-testid="stMetric"], .st-key-first-question, .st-key-next-questions {
+        background: var(--sense-sky); color: var(--sense-ink); border: 1px solid var(--sense-line);
+        border-radius: .65rem; padding: 1rem 1.15rem;
+    }
+    :is(.st-key-first-question,.st-key-next-questions) h3 {color: var(--sense-ink); padding: 0;}
+    .st-key-market-signals [data-testid="stMetricLabel"] {color: var(--sense-muted);}
+    .st-key-market-signals [data-testid="stMetricValue"] {
+        color: var(--sense-blue); font-variant-numeric: tabular-nums; font-weight: 700;
+    }
+    .st-key-judgment-comparison {border-inline-start: 4px solid var(--sense-blue);}
+    .st-key-result-actions {border-inline-start: 4px solid var(--sense-red);}
+    .sense-changes {display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem,100%),1fr)); gap: .6rem; margin: 0;}
+    .sense-changes div {padding: .7rem .85rem; background: var(--sense-sky); border-radius: .4rem;}
+    .sense-changes dt {font-size: .83rem; color: var(--sense-muted); font-weight: 600;}
+    .sense-changes dd {margin: .2rem 0 0; color: var(--sense-blue); font-weight: 750; font-size: 1.14rem;}
+    :is([data-testid="stButton"],[data-testid="stDownloadButton"]) button {min-height: 2.75rem;}
+    button[kind="primary"]:not(:disabled) {
+        background: var(--sense-red); border-color: var(--sense-red); color: white;
+    }
+    button[kind="primary"]:not(:disabled):hover {background: var(--sense-red-hover); border-color: var(--sense-red-hover);}
+    button[kind="primary"]:not(:disabled) p {color: white;}
+    :is(.st-key-first-question,.st-key-next-questions) button[kind="secondary"] {
+        background: var(--sense-paper); color: var(--sense-blue); border-color: var(--sense-line);
+    }
+    :is(.st-key-first-question,.st-key-next-questions) button[kind="secondary"]:hover {border-color: var(--sense-blue);}
+    :is([data-testid="stButton"],[data-testid="stDownloadButton"]) button:focus-visible {
+        outline: 3px solid #3980b4; outline-offset: 2px;
+    }
     @media (max-width: 700px) {
-        [data-testid="stMainBlockContainer"] {padding: 1.25rem 1rem 4rem;}
+        [data-testid="stMainBlockContainer"] {padding: 3.25rem 1rem 4.5rem;}
     }
     </style>
     """)
 
 
-def plot_monthly(months, lines, unit, key):
+def plot_monthly(months, lines, unit, key, colors=COLORS):
     """모두 같은 월에 대응하는 도구 출력 열만 그린다."""
     rows = [
         {"월": month, "항목": label, "값": value}
@@ -83,12 +122,18 @@ def plot_monthly(months, lines, unit, key):
     ]
     if not rows:
         return
+    import altair as alt
+    import pandas as pd
+
     frame = pd.DataFrame(rows)
-    line = alt.Chart(frame).mark_line(point=True, strokeWidth=2.5).encode(
+    labels = list(frame["항목"].unique())
+    line = alt.Chart(frame).mark_line(point=True, strokeWidth=2.7).encode(
         x=alt.X("월:O", title=None, axis=alt.Axis(labelAngle=-30)),
         y=alt.Y("값:Q", title=unit, scale=alt.Scale(zero=unit == "대")),
-        color=alt.Color("항목:N", title=None, scale=alt.Scale(range=COLORS),
+        color=alt.Color("항목:N", title=None, scale=alt.Scale(domain=labels, range=colors),
                         legend=alt.Legend(orient="bottom", columns=2)),
+        strokeDash=alt.StrokeDash("항목:N", title=None, scale=alt.Scale(domain=labels,
+                                  range=[[1, 0], [7, 3], [2, 3], [8, 3, 2, 3]])),
         tooltip=["월:O", "항목:N", alt.Tooltip("값:Q", title=unit, format=",.1f")],
     )
     if unit == "생산 지수":
@@ -96,7 +141,11 @@ def plot_monthly(months, lines, unit, key):
             color="#7b828a", strokeDash=[4, 4]
         ).encode(y="기준:Q")
         line = baseline + line
-    st.altair_chart(line.properties(height=230), key=key, **CHART_WIDTH)
+    chart = (line.properties(height=230, background="white", padding=10)
+             .configure_axis(labelColor="#354d61", titleColor="#253d50", labelFontSize=12, gridColor="#dfe6eb")
+             .configure_legend(labelColor="#243b50", labelFontSize=12)
+             .configure_view(stroke=None))
+    st.altair_chart(chart, key=key, theme=None, **CHART_WIDTH)
 
 
 def market_snapshot():
@@ -125,7 +174,7 @@ def market_snapshot():
                 months = list(values)
             lines[label] = [values.get(month) for month in months]
             citations.extend(series_citations(data))
-        plot_monthly(months, lines, "대", "market-history")
+        plot_monthly(months, lines, "대", "market-history", colors=["#064975", "#377996"])
         for citation in dict.fromkeys(citations):
             st.caption(answer_markdown(citation))
 
@@ -290,10 +339,20 @@ def show_judgment_comparison(comparison, number):
         st.subheader("직전 판정과 비교")
         st.caption(f"분석 기록 {comparison['previous_number'] + 1} → {number + 1} · "
                    f"{comparison['order_month']} 발주 · {comparison['as_of']} 생산 실적 기준 · {comparison['scope']}")
+        summary = []
+        for row in comparison["rows"]:
+            if row["항목"] not in ("ABS 공급 준비", "판정 폭", "앞당김 기준선", "3개월 평균 생산지수"):
+                continue
+            before, after = row["직전 판정"], row["이번 판정"]
+            value = f"{before} → {after}" if before != after else f"{after} (동일)"
+            summary.append(f"<div><dt>{escape(row['항목'])}</dt><dd>{escape(value)}</dd></div>")
+        if summary:
+            st.html('<dl class="sense-changes">' + "".join(summary) + "</dl>")
         st.dataframe(comparison["rows"], hide_index=True, **TABLE_WIDTH)
 
 
-def render_turn(turns, number, mode, session_key):
+def render_turn(session, number, mode, session_key):
+    turns = session["turns"]
     turn = turns[number]
     with st.chat_message("user"):
         st.write(turn["question"])
@@ -351,6 +410,8 @@ def render_turn(turns, number, mode, session_key):
             st.caption(f"{status} · {literal(served_model)}" if served_model else status)
         elif mode == "Claude" and not reply.get("note"):
             st.caption("앱에서 저장된 자료로 답했습니다.")
+        if number == len(turns) - 1:
+            next_questions(turn, session)
         charts = ("compare_scenarios", "what_if", "run_forecast", "judge_replay")
         changes = {c["result"]["after"]["scenario"]["label"]: c for c in trace
                    if c["tool"] == "what_if" and "after" in c["result"]}
@@ -456,6 +517,29 @@ def open_analysis_view(session, home):
     session["show_home"] = home
 
 
+def next_questions(turn, session):
+    trace = turn.get("reply", {}).get("trace", [])
+    if not trace:
+        return
+    judgment = next((call["result"] for call in trace if call["tool"] == "judge_now"
+                     and "error" not in call["result"]), {})
+    band_can_change = (judgment.get("decision", {}).get("now") and
+                       any(s.get("band_pct") != 15 for s in judgment.get("scenarios", [])))
+    if band_can_change:
+        first = ("판정 폭을 15%로 바꾸면?", BAND_EXAMPLE)
+    elif judgment.get("decision", {}).get("now"):
+        first = ("시나리오별 생산 전망 비교", QUESTIONS["시나리오별 생산 전망"])
+    else:
+        first = ("발주시차가 2개월이라면?", LEAD_EXAMPLE)
+    second = ("판단을 뒤집을 반대 근거는?", QUESTIONS["반대 근거"])
+    if trace[0].get("args", {}).get("stance") == "counter":
+        second = ("최근 생산과 판매 신호는?", QUESTIONS["최근 시장 신호"])
+    with st.container(key="next-questions"):
+        st.subheader("이어서 물어보기")
+        for column, (label, question) in zip(st.columns(2), (first, second)):
+            column.button(label, on_click=queue_question, args=(session, question), **BUTTON_WIDTH)
+
+
 def japan_home(session):
     with st.container(key="japan-intro"):
         st.caption("일본  /  가정용 에어컨  /  첨단소재 SCM")
@@ -466,9 +550,14 @@ def japan_home(session):
     workflow = st.radio("분석 업무", ["시장 개요", "시나리오 비교", "공급 준비", "근거 조회"],
                         horizontal=True, key="sense27_japan_workflow")
     if workflow == "시장 개요":
+        with st.container(key="first-question"):
+            st.subheader("분석 질문")
+            supply, market = st.columns(2)
+            supply.button("발주시차가 2개월이라면?", type="primary", on_click=queue_question,
+                          args=(session, LEAD_EXAMPLE), **BUTTON_WIDTH)
+            market.button("시장 신호 해석하기", on_click=queue_question,
+                          args=(session, QUESTIONS["최근 시장 신호"]), **BUTTON_WIDTH)
         market_snapshot()
-        st.button("시장 신호 해석하기", type="primary", on_click=queue_question,
-                  args=(session, QUESTIONS["최근 시장 신호"]))
         show_production_ensemble()
     elif workflow == "시나리오 비교":
         st.subheader("2027년 생산 전망 비교")
@@ -620,7 +709,7 @@ def japan_ac_workspace(scope):
         return
     result_actions(turns[number], number, session)
     with st.container(key=f"answer-turn-{number}"):
-        render_turn(turns, number, mode, session_key)
+        render_turn(session, number, mode, session_key)
     start_at_question(session_key, number)
 
 

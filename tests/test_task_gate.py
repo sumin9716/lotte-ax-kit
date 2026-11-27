@@ -41,12 +41,16 @@ def test_save_counts_keeps_team(tmp_path, monkeypatch):
     assert json.loads(gate.STATE.read_text()) == {"team": "session-aaaaaaaa", "counts": {"4": 2}}
 
 
-def test_adapter_failure_message_is_readable(tmp_path):
+def test_adapter_failure_message_is_readable(tmp_path, monkeypatch):
     """자료 없이 엉뚱한 파일만 있을 때: 파이썬 오류 꼬리가 아니라 멈춘 곳·오류·폴더의 파일·짐작되는 원인을 보여 준다."""
     import os
+    import sys
 
     if not (ROOT / "adapters" / "contest.py").exists():
         return
+    # 훅은 make setup이 만든 .venv의 파이썬으로 어댑터를 돌린다. .venv 없이 테스트할 때는 지금 파이썬을 쓴다.
+    if not Path(gate.PY).exists():
+        monkeypatch.setattr(gate, "PY", sys.executable)
     (tmp_path / "_probe.txt").write_text("probe\n", encoding="utf-8")
     out = "\n".join(gate.adapter_problems(os.path.relpath(tmp_path, ROOT)))
     assert "표준 테이블을 만들다가 멈췄어요" in out

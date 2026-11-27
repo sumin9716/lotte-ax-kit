@@ -199,10 +199,6 @@ def test_only_matching_sources_appear_in_the_expander(japan_app):
 
 def test_threshold_formats_tool_value_without_recalculating_decision():
     result = tools.judge_now(lead_months=2, changes=[{"param": "band_pct", "op": "set", "value": 12.71}])
-    # S2의 기준선 필드를 아직 합치지 않은 S4 작업 폴더에서도 표시 경로를 시험한다.
-    for row in result["scenarios"]:
-        row.setdefault("band_pct", 12.71)
-        row.setdefault("advance_threshold", 112.71000000000001)
     text = agent_views.judge_overview(result)
     assert "판정 폭 12.71%, 112.71 이상" in text and "**유지**" in text
     result["scenarios"][0]["advance_threshold"] = 113.11000000000001

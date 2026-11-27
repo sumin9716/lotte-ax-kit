@@ -4,7 +4,7 @@
 
 ## 2026 본선 작업 위치
 
-본선 주제는 공개 자료로 2027년 일본 가정용 에어컨의 생산을 전망하고 ABS 공급 준비 시점을 판단하는 SENSE-27이다. 본선 작업은 `data/sense27/`을 기준으로 한다. 시작할 때 `data/sense27/AGENTS.md`, `data/sense27/README.md`, `docs/ref/본선_과제문.md`를 읽는다. SENSE-27의 계약 테스트와 시나리오 가정 변경은 하위 프로젝트의 절차를 따른다. 루트에서 `make sense-check`, `make sense-accept`, `make sense-app`으로 실행할 수 있다. 아래 고객별 판매 예측 지침은 기존 모의 과제팩에 적용된다.
+본선 주제는 공개 자료로 2027년 일본 가정용 에어컨의 생산을 전망하고 ABS 공급 준비 시점을 판단하는 SENSE-27이다. 본선 작업은 `data/sense27/`을 기준으로 한다. 시작할 때 `data/sense27/AGENTS.md`, `data/sense27/README.md`, `docs/ref/본선_과제_요약.md`를 읽는다. SENSE-27의 계약 테스트와 시나리오 가정 변경은 하위 프로젝트의 절차를 따른다. 루트에서 `make sense-check`, `make sense-accept`, `make sense-app`으로 실행할 수 있다. 아래 고객별 판매 예측 지침은 기존 모의 과제팩에 적용된다.
 
 ## 본선 개발팀
 
@@ -65,7 +65,7 @@ kickoff · profile-data · build-adapter · trap-hunt · error-autopsy · add-si
 - 스펙·점유율 표가 '지금 기준' 한 벌뿐이면 과거 원점에도 미래의 스펙 변경이 보인다(작은 누출). 변경을 언제 알았는지
   알 수 있으면 spec에 등록월 열을 넣는다(원점 뒤에 등록된 행은 자동으로 빠진다). 모르면 발표에서 한계로 밝힌다.
 
-## 참고 문서(docs/ref, claude.ai에서 가져온 사본)
+## 참고 문서(docs/ref)
 - `docs/ref/과제_해결방안.md`: 예선 제출 해결방안(D-SENSE). 예측 대상(요청 납기월 순주문), 파일럿 완료 기준(WAPE 20% 이상 감소, Bias ±5%, 80% 구간 커버리지 75~85%), 시연 두 장면. 발표·화면 문구는 이 정의와 맞춘다.
 - `docs/ref/본선_준비_정리.md`: 본선 기본 정보, 수요 요인, 리서치 근거, 정한 원칙.
 

@@ -2,7 +2,7 @@
 
 ## 2027년 본선 SENSE-27
 
-일본의 가정용 에어컨 생산과 수입 통계를 조회하고, 선구매와 반동 시나리오를 바꿔 ABS 공급 준비 시점을 살펴보는 프로젝트예요. 소스·데이터·근거 카드는 [SENSE-27](data/sense27/README.md)에 있어요. [본선 과제문](docs/ref/본선_과제문.md)에서 평가 기준을 확인할 수 있어요.
+일본의 가정용 에어컨 생산과 수입 통계를 조회하고, 선구매와 반동 시나리오를 바꿔 ABS 공급 준비 시점을 살펴보는 프로젝트예요. 소스·데이터·근거 카드는 [SENSE-27](data/sense27/README.md)에 있어요. [본선 과제 요약](docs/ref/본선_과제_요약.md)에서 과제를 어떻게 이해했는지 확인할 수 있어요.
 
 루트에서 `make setup`으로 환경을 준비하고 `make app`으로 본선 대화 화면을 열어요. `make sense-check`는 통계·근거 검증, `make sense-accept`는 전망·판정 계약, `make sense-eval`은 골든 질문 평가, `make sense-backtest`는 일본 내 생산 실적과 전망 오차를 대조해요. [인계 검증 결과](data/sense27/docs/eval_report.md) · [8분 발표 대본과 5장 90초 앱 시연](data/sense27/docs/05_시연_발표.md)
 

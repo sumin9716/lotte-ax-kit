@@ -227,4 +227,4 @@ S2는 관세청의 기간별 공개 조회, 환경성 위탁보고서 표 3-3, �
 | [E-CTX-009](https://www.dxh.gov.cn/ZWGK/zc_zwgk/ZFWJ/TZGG/202611/t20261106_2875104.shtml) | 23:02~23:07 | 웹 중국 정부 공지에서 춘절 조정휴일 9일 인용 일치. 본문 열람에 로그인 요구 없음. | [정부 공지](https://www.dxh.gov.cn/ZWGK/zc_zwgk/ZFWJ/TZGG/202611/t20261106_2875104.shtml) |
 | [E-CTX-010](https://product.lottechem.com/ko/advanced_materials/iso.do?grade=VE-0870) | 23:02~23:07 | 웹 열람기가 반환한 VE-0870 제품표에서 가전·난연·대전방지 인용 일치. 색인 수집일이 2개월 전이어서 오늘자 브라우저 응답은 미확인. | [VE-0870 제품표](https://product.lottechem.com/ko/advanced_materials/iso.do?grade=VE-0870) · [가전 용도 회사 발표](https://www.lottechem.com/ko/media/news/686/view.do) |
 | [E-CTX-011](https://www.lottechem.com/ko/company/network3.do) | 23:02~23:07 | 웹 회사 안내의 둥관 제조법인 생산품목에 PC, ABS 인용 일치. | [롯데케미칼 해외 제조거점](https://www.lottechem.com/ko/company/network3.do) |
-| E-CTX-001~003 | 23:02 정본 | 대회 브리핑으로 외부 URL과 직접 인용 없음. 각각 배포 슬라이드 3·5·6이다. | [대회 배포 자료 정리본](../../../../docs/ref/본선_과제문.md) |
+| E-CTX-001~003 | 23:02 정본 | 대회 브리핑으로 외부 URL과 직접 인용 없음. 각각 배포 슬라이드 3·5·6이다. | 대회 배포 자료(저장소에 싣지 않음) |

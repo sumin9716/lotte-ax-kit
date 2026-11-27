@@ -1,6 +1,6 @@
 # 프로젝트 지침 — 첨단소재 수요예측 Agent (롯데 AX 챌린지 2026 본선)
 
-이 파일은 Claude Code와 Codex가 함께 읽는 작업 지침이다(AGENTS.md는 이 파일의 사본). 사용자와는 한국어 해요체로 말한다.
+이 파일은 Claude Code와 Codex가 함께 읽는 작업 지침이다(CLAUDE.md는 이 파일을 불러온다). 사용자와는 한국어 해요체로 말한다.
 
 ## 2026 본선 작업 위치
 
@@ -30,6 +30,9 @@ kit/intervals.py P10~P90 구간, 사건 표시, 경고
 kit/fcst.py    영업 FCST 진단·편향 보정·선별 결합(FVA)
 kit/indicators.py 외부 지표 as-of 처리, 선행성 점검
 kit/pipeline.py  전체 실행 → outputs/
+kit/store.py   표준 테이블을 SQLite 파일 하나에 저장·읽기
+kit/scenario.py 가정 바꾸기(what-if): 표준 테이블 사본에 가정을 넣는다
+kit/recommend.py 예측 분포 → 안전재고 → 생산·원료 구매 권고
 kit/tools.py   Agent 도구(숫자는 모두 여기서 나온다)
 kit/agent/     모델 연결(OpenAI Responses·Anthropic Messages·오프라인 규칙), 숫자 근거 확인
 app.py         Streamlit 화면(개요·예측·경고/승인·Agent·자료)

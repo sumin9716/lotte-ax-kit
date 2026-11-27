@@ -1,10 +1,10 @@
 # 프로젝트 지침 — 첨단소재 수요예측 Agent (롯데 AX 챌린지 2026 본선)
 
-이 파일은 Claude Code와 Codex가 함께 읽는 작업 지침이다(AGENTS.md는 이 파일의 사본). 사용자와는 한국어 해요체로 말한다.
+이 파일은 Claude Code와 Codex가 함께 읽는 작업 지침이다(CLAUDE.md는 이 파일을 불러온다). 사용자와는 한국어 해요체로 말한다.
 
 ## 2026 본선 작업 위치
 
-본선 주제는 공개 자료로 2027년 일본 가정용 에어컨의 생산을 전망하고 ABS 공급 준비 시점을 판단하는 SENSE-27이다. 본선 작업은 `data/sense27/`을 기준으로 한다. 시작할 때 `data/sense27/AGENTS.md`, `data/sense27/README.md`, `docs/ref/본선_과제문.md`를 읽는다. SENSE-27의 계약 테스트와 시나리오 가정 변경은 하위 프로젝트의 절차를 따른다. 루트에서 `make sense-check`, `make sense-accept`, `make sense-app`으로 실행할 수 있다. 아래 고객별 판매 예측 지침은 기존 모의 과제팩에 적용된다.
+본선 주제는 공개 자료로 2027년 일본 가정용 에어컨의 생산을 전망하고 ABS 공급 준비 시점을 판단하는 SENSE-27이다. 본선 작업은 `data/sense27/`을 기준으로 한다. 시작할 때 `data/sense27/AGENTS.md`, `data/sense27/README.md`, `docs/ref/본선_과제_요약.md`를 읽는다. SENSE-27의 계약 테스트와 시나리오 가정 변경은 하위 프로젝트의 절차를 따른다. 루트에서 `make sense-check`, `make sense-accept`, `make sense-app`으로 실행할 수 있다. 아래 고객별 판매 예측 지침은 기존 모의 과제팩에 적용된다.
 
 ## 본선 개발팀
 
@@ -30,6 +30,9 @@ kit/intervals.py P10~P90 구간, 사건 표시, 경고
 kit/fcst.py    영업 FCST 진단·편향 보정·선별 결합(FVA)
 kit/indicators.py 외부 지표 as-of 처리, 선행성 점검
 kit/pipeline.py  전체 실행 → outputs/
+kit/store.py   표준 테이블을 SQLite 파일 하나에 저장·읽기
+kit/scenario.py 가정 바꾸기(what-if): 표준 테이블 사본에 가정을 넣는다
+kit/recommend.py 예측 분포 → 안전재고 → 생산·원료 구매 권고
 kit/tools.py   Agent 도구(숫자는 모두 여기서 나온다)
 kit/agent/     모델 연결(OpenAI Responses·Anthropic Messages·오프라인 규칙), 숫자 근거 확인
 app.py         Streamlit 화면(개요·예측·경고/승인·Agent·자료)
@@ -37,7 +40,7 @@ app.py         Streamlit 화면(개요·예측·경고/승인·Agent·자료)
 
 ## 스킬(.claude/skills)
 kickoff · profile-data · build-adapter · trap-hunt · error-autopsy · add-signal · leak-test · agent-eval · checkpoint · impact-calc · deck-figures · submit-check · demo-check.
-스크립트는 `scripts/py`(가상환경 파이썬)로 실행한다. 언제 무엇을 쓰는지는 README의 스킬 표.
+스크립트는 `scripts/py`(가상환경 파이썬)로 실행한다. 언제 무엇을 쓰는지는 docs/00_진행_절차.md의 스킬 표.
 
 ## 명령
 - 전체 실행: `python scripts/run_pipeline.py` (본선: `--adapter adapters.contest --raw data/raw`)
@@ -65,7 +68,7 @@ kickoff · profile-data · build-adapter · trap-hunt · error-autopsy · add-si
 - 스펙·점유율 표가 '지금 기준' 한 벌뿐이면 과거 원점에도 미래의 스펙 변경이 보인다(작은 누출). 변경을 언제 알았는지
   알 수 있으면 spec에 등록월 열을 넣는다(원점 뒤에 등록된 행은 자동으로 빠진다). 모르면 발표에서 한계로 밝힌다.
 
-## 참고 문서(docs/ref, claude.ai에서 가져온 사본)
+## 참고 문서(docs/ref)
 - `docs/ref/과제_해결방안.md`: 예선 제출 해결방안(D-SENSE). 예측 대상(요청 납기월 순주문), 파일럿 완료 기준(WAPE 20% 이상 감소, Bias ±5%, 80% 구간 커버리지 75~85%), 시연 두 장면. 발표·화면 문구는 이 정의와 맞춘다.
 - `docs/ref/본선_준비_정리.md`: 본선 기본 정보, 수요 요인, 리서치 근거, 정한 원칙.
 

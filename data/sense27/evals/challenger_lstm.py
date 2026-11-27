@@ -1,4 +1,4 @@
-"""Direct monthly forecast with a small LSTM and learned temporal attention."""
+"""작은 LSTM과 학습한 시간축 attention으로 월별 생산을 직접 예측한다."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,7 +11,7 @@ from torch import nn
 
 @dataclass(frozen=True)
 class LSTMSettings:
-    """Training options; half_life is measured in monthly training examples."""
+    """학습 설정. half_life는 월별 학습 표본 수로 잰다."""
 
     hidden: int = 8
     lr: float = 0.008
@@ -49,7 +49,7 @@ class AttentionLSTM(nn.Module):
 
 
 def _scale(x, y, other_x):
-    # Only the training block fits the scaler. Use a unit scale for constants.
+    # 척도는 학습 구간으로만 맞춘다. 값이 일정한 열은 척도를 1로 둔다.
     mean_x, std_x = x.mean(axis=(0, 1)), x.std(axis=(0, 1))
     std_x = np.where(std_x < 1e-6, 1.0, std_x)
     mean_y, std_y = float(y.mean()), float(y.std())
@@ -103,13 +103,12 @@ def _train(x, y, x_check, y_check, epochs, seed, device, config):
 
 def fit_predict(train_windows, train_targets, predict_windows, seed=27, device="cpu", validation_gap=0,
                 *, config=None):
-    """Select epochs on a chronological tail, then refit all origin-available labels.
+    """시간순 마지막 구간으로 학습 횟수를 고른 뒤, 원점에 알 수 있던 모든 목표로 다시 학습한다.
 
-    Pass horizon-1 as validation_gap for contiguous monthly direct-horizon
-    examples to purge labels unavailable at the first validation origin.
-    Input and output refer to the caller's target units, before internal scaling.
-    If half_life is set, a training example one half-life older receives half
-    the loss weight. Validation and diagnostics use unweighted absolute errors.
+    월이 이어진 직접 예측 표본이면 validation_gap에 horizon-1을 넘겨, 첫 검증 원점에
+    아직 없던 목표를 학습에서 뺀다. 입력과 출력은 내부 척도 변환 전의 목표 단위다.
+    half_life를 주면 그만큼 오래된 표본의 손실 가중치가 절반이 된다. 검증과 진단은
+    가중치 없는 절대오차를 쓴다.
     """
     if config is None:
         config = LSTMSettings()
@@ -118,7 +117,7 @@ def fit_predict(train_windows, train_targets, predict_windows, seed=27, device="
     if device == "mps" and not torch.backends.mps.is_available():
         raise RuntimeError("MPS is unavailable; choose device='cpu' for the PyTorch CPU backend.")
     if device == "cpu" and torch.get_num_threads() != 1:
-        torch.set_num_threads(1)  # Small full-batch matrix operations.
+        torch.set_num_threads(1)  # 작은 전체 배치 행렬 연산이라 스레드 하나로 충분하다.
     if not isinstance(validation_gap, int) or validation_gap < 0:
         raise ValueError("validation_gap must be a nonnegative integer")
     x, y, future = (np.asarray(a, dtype=np.float32) for a in (train_windows, train_targets, predict_windows))

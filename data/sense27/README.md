@@ -1,4 +1,4 @@
-# SENSE-27 킷 v2
+# SENSE-27
 
 LOTTE AX Challenge 2026 본선 — 롯데케미칼 첨단소재 「2027 수요예측 및 사업 기회 탐색」 공개 정보 기반 AI Agent.
 
@@ -95,11 +95,9 @@ python -m pip install -e '.[forecast-eval]'
 python evals/benchmark_attention.py --device auto --output-dir ../../outputs/sense27/forecast_benchmark
 ```
 
-`auto`는 PyTorch에서 사용 가능한 MPS 장치를 먼저 선택한다. MPS 실행을 명시하려면 `--device mps`를 쓴다. 이번 측정은 Python 3.9.6, PyTorch 2.8.0, NumPy 2.0.2에서 CPU로 실행했다. 이 세션에서 PyTorch의 MPS 빌드는 확인됐고 Metal 장치는 노출되지 않았다. 결과 폴더의 `forecast_2027.csv`는 모델별 월간 생산량(대), `hindcasts.csv`는 과거 예측과 실적, `benchmark.json`은 오차·편향과 학습 진단을 담는다.
+`auto`는 PyTorch에서 사용 가능한 MPS 장치를 먼저 선택한다. MPS 실행을 명시하려면 `--device mps`를 쓴다. 이번 측정은 Python 3.9.6, PyTorch 2.8.0, NumPy 2.0.2에서 CPU로 실행했다. 실행한 샌드박스에서는 Metal 장치에 접근할 수 없어 MPS를 쓰지 못했다. 결과 폴더의 `forecast_2027.csv`는 모델별 월간 생산량(대), `hindcasts.csv`는 과거 예측과 실적, `benchmark.json`은 오차·편향과 학습 진단을 담는다.
 
-### Metal 접근 진단과 가중치 재실험
-
-이 Mac의 시스템 정보에서 7코어 M1 GPU와 Metal 지원을 확인했다. Codex의 macOS Seatbelt 세션에서 PyTorch를 쓰지 않는 네이티브 검사도 같은 결과를 냈다. Metal은 M1 GPU 드라이버를 찾았지만, `IOServiceOpen`이 `IOSurfaceRoot`와 `AGXAcceleratorG13G_B0`에서 모두 `0xe00002e2`(`kIOReturnNotPermitted`)를 반환했다. 기본 장치는 `nil`이었고 열거된 장치는 0개였다. 이 세션에서 가중치 재실험은 CPU로 수행했다.
+### 가중치 재실험
 
 2024년 9월까지 알 수 있었던 목표월만 사용해 학습률, 은닉 유닛 수, 드롭아웃, 가중치 감쇠, 최근 표본 가중치(반감기 18개월), 계절 평균 혼합률을 비교했다. 2023년 12개월과 2024년 1~9월의 WAPE를 연도별로 구해 두 값의 평균이 가장 작은 설정을 선택했다. 이전 실험에서 이미 확인한 2025년 1월~2026년 9월은 같은 기간 재비교에 사용했다.
 

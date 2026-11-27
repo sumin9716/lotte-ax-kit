@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 from kit import clean  # noqa: E402
 from kit.agent.grounding import check  # noqa: E402
 from kit.agent.loop import Agent  # noqa: E402
-from kit.agent.providers import AnthropicProvider, OfflineProvider, OpenAIProvider  # noqa: E402
+from kit.agent.providers import AnthropicProvider, OpenAIProvider  # noqa: E402
 from kit.tools import TOOL_SPECS, Workspace, safe_eval  # noqa: E402
 
 
@@ -41,7 +41,7 @@ def test_label_keys_group_variants():
 
 def test_safe_eval():
     assert safe_eval("(1200-1000)/1000*100") == pytest.approx(20.0)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         safe_eval("__import__('os')")
 
 

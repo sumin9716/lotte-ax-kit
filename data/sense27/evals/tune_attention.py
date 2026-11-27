@@ -1,4 +1,4 @@
-"""Select model and seasonal correction weights using only targets known by September 2024."""
+"""2024년 9월까지 알 수 있던 목표월만으로 모델과 계절 보정 가중치를 고른다."""
 from __future__ import annotations
 
 import argparse
@@ -35,7 +35,7 @@ SECONDARY_ORIGINS = (2024, 2025)
 
 
 def recent_reference(production, origin, horizon):
-    """Half-adjust the seasonal level on a log scale with the past six observed months."""
+    """최근 관측 6개월로 계절 수준을 로그 척도에서 절반만큼 조정한다."""
     mean, last = seasonal_reference(production, origin, horizon)
     observed, expected = 0., 0.
     for i in range(max(12, origin - 5), origin + 1):
@@ -49,7 +49,7 @@ def project(panel, year, names, device, last_target):
     months, actual, features = panel
     origin = (year, 9)
     index = months.index(origin)
-    # Training and reference functions receive physically truncated arrays.
+    # 학습 함수와 기준 함수에는 원점에서 실제로 잘라 낸 배열만 넘긴다.
     history, x = actual[:index + 1], features[:index + 1]
     rows = []
     for h in HORIZONS:
@@ -103,7 +103,7 @@ def choose(dev, family):
                 losses.append(float(100 * np.abs(predictions - actual).sum() / actual.sum()))
             ranking.append({"model": name, "weight": weight, "year_wape_pct": losses,
                             "score": float(np.mean(losses))})
-    # Equal-year WAPE, with exact ties favoring smaller model corrections, then the simpler variant.
+    # 연도별 WAPE 평균으로 고르고, 완전히 같으면 모델 보정이 작은 쪽, 그다음 단순한 변형을 고른다.
     ranking.sort(key=lambda c: (c["score"], c["weight"], list(CANDIDATES).index(c["model"])))
     return ranking[0], ranking
 
@@ -143,7 +143,7 @@ def main():
     print("Locked choices:", picks, flush=True)
     selected_names = list(dict.fromkeys(["lstm_original", "tree_original", *(v["model"] for v in picks.values())]))
     apply_choices(development, picks)
-    # Only after choices are frozen do we evaluate the previously reported 21 target months.
+    # 선택을 고정한 뒤에야 이전에 보고한 21개 목표월을 평가한다.
     secondary = []
     for year in SECONDARY_ORIGINS:
         secondary.extend(project(panel, year, selected_names, device, observed[-1]))

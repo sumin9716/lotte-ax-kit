@@ -9,15 +9,14 @@ import datetime as dt
 import json
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from . import backtest as B
 from . import fcst as F
 from . import intervals as I
-from .core import P, Tables, md_table, wape
+from .core import P, Tables, md_table
 from .io import read_csv_any
-from .models import FINAL, STEPS, forecast_ladder, steps_available
+from .models import FINAL, forecast_ladder, steps_available
 from .store import save_tables
 
 

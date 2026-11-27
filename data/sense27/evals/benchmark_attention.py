@@ -1,4 +1,4 @@
-"""Compare direct monthly production forecasts at the actual November decision horizon."""
+"""실제 11월 판단 시점의 예측 기간으로 월별 생산 직접 예측 모델들을 비교한다."""
 from __future__ import annotations
 
 import argparse
@@ -27,7 +27,7 @@ STUDY_MODELS = ("attention_lstm", "boosted_tree", "seasonal_mean", "seasonal_nai
 
 
 def load_panel():
-    """One row per month, keeping the same METI item, unit and measures across files."""
+    """월마다 한 행. 파일이 달라도 같은 METI 품목·단위·측정값을 유지한다."""
     values = {}
     for file in ("jp_ac_production_historical_meti.csv", series.METI_FILE):
         with (series.SERIES_DIR / file).open(encoding="utf-8-sig", newline="") as fp:
@@ -53,7 +53,7 @@ def load_panel():
 
 
 def seasonal_reference(production, origin, horizon):
-    # For h=13..15 even target-12 is unknown at the origin.
+    # h=13~15에서는 목표월-12의 실적도 원점에 아직 없다.
     latest = origin - ((-horizon) % 12)
     idx = list(range(latest, max(-1, latest - 48), -12))
     prior = production[idx]
@@ -76,7 +76,7 @@ def forecast_from_origin(months, production, features, year, device):
     rows, diagnostics = [], []
     for h in HORIZONS:
         target = series.shift(origin, h)
-        # Retrospective rows without a target cannot be scored.
+        # 실적이 없는 과거 재생 행은 채점할 수 없다.
         if year < SEPTEMBERS[-1] and target > months[-1]:
             continue
         train_x, train_y = examples(production, features, cutoff, h)
@@ -103,7 +103,7 @@ def forecast_from_origin(months, production, features, year, device):
 
 
 def policy_forecasts(rows):
-    # Before 2025-09 the existing SENSE-27 prebuy replay has no observed prebuy signal.
+    # 2025-09 이전에는 기존 SENSE-27 선구매 재생에 관측된 선구매 신호가 없다.
     historical_origin = "2025-09"
     signal = signals.observed(as_of=historical_origin)["excess"]
     doc = scenarios.load()

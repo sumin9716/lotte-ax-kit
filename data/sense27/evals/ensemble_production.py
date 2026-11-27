@@ -1,4 +1,4 @@
-"""Fit one three-way blend of as-issued monthly production forecasts, then forecast 2027."""
+"""당시 발표 기준의 세 월별 생산 예측을 하나의 혼합 비중으로 맞추고 2027년을 전망한다."""
 from __future__ import annotations
 
 import argparse
@@ -13,14 +13,14 @@ from benchmark_attention import PROJECT, csv_report, load_panel, select_device, 
 from tune_attention import project, summarize
 from sense27 import baseline, scenarios
 
-# Use the raw boosting output. The earlier tree_selected already includes a seasonal component.
+# 부스팅은 원래 출력을 쓴다. 앞 실험의 tree_selected에는 이미 계절 성분이 섞여 있다.
 COMPONENTS = ("tree_original", "seasonal_mean", "lstm_compact")
 NAMES = ("tree", "seasonal", "lstm")
 MODEL_COLUMNS = ("tree_original", "lstm_compact")
 
 
 def dated_fit(rows, cutoff):
-    """Minimize pooled out-of-origin WAPE on mature targets, preserving all three models."""
+    """실적이 확정된 목표월의 원점 밖 WAPE 합을 최소화하되, 세 모델을 모두 남긴다."""
     known = [r for r in rows if r["target_month"] <= cutoff and r["actual"] is not None]
     if not known or len({r["target_month"] for r in known}) != len(known):
         raise ValueError("Expected unique observed target months through the calibration cutoff")
@@ -30,7 +30,7 @@ def dated_fit(rows, cutoff):
     forecasts = np.asarray([[r[key] for key in COMPONENTS] for r in known])
     if not np.isfinite(forecasts).all() or not np.isfinite(actual).all() or np.any(actual <= 0):
         raise ValueError("Invalid calibration values")
-    # The denominator of WAPE is constant. Minimize one absolute-error slack per month.
+    # WAPE의 분모는 상수이므로 달마다 절대오차 보조변수 하나를 두고 그 합을 최소화한다.
     scale = actual.mean()
     observations = len(known)
     unit_slack = -np.eye(observations)
@@ -90,7 +90,7 @@ def main():
         if test_or_forecast:
             fit = dated_fit(observations, series.ym(origin))
             fits.append(fit)
-        # Base model inputs are censored at the origin; actuals are attached only as they mature.
+        # 기본 모델의 입력은 원점에서 자르고, 실적은 확정된 뒤에만 붙인다.
         end = months.index(origin) + 1
         panel = (months[:end], production[:end], features[:end])
         target_end = (year + 1, 12) if year == 2026 else min((year + 1, 12), months[-1])

@@ -15,6 +15,11 @@ SCHEMA_PATH = ROOT / "data" / "evidence" / "schema.json"
 _TOKEN_RE = re.compile(r"[0-9A-Za-z가-힣%.+-]+")
 _URL_RE = re.compile(r"^https?://\S")
 
+# 화면과 보고서에 보이는 카드 분류와 확인 단계 이름
+KIND_LABELS = {"FACT": "사실", "ESTIMATE": "추정", "ASSUMPTION": "가정"}
+VERIFICATION_LABELS = {"brief": "대회 브리핑", "snippet_only": "검색 결과 발췌 · 원문 재확인 전",
+                       "page_fetched": "원문 열람", "verified_2pass": "독립 재검증 완료"}
+
 
 def load_evidence(path: Path | None = None) -> list[dict]:
     """path가 폴더면 그 안의 *.jsonl 전부(inbox 제외), 파일이면 그 파일만 읽는다."""

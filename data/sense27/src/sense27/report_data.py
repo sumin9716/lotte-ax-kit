@@ -1,10 +1,11 @@
-"""Compose a buyer's report from the selected conversation turn and its tool results."""
+"""선택한 대화 답변과 그 도구 결과로 구매 검토 보고서의 내용을 만든다."""
 from __future__ import annotations
 
 import re
 from urllib.parse import parse_qsl, urlsplit
 
 from . import agent_views, series
+from .evidence import KIND_LABELS
 
 _SECRET_FIELD = re.compile(r"(?i)(?:api[_-]?key|access[_-]?token|service[_-]?key|secret|authorization|인증키)")
 _SECRET_VALUE = re.compile(
@@ -13,7 +14,6 @@ _SECRET_VALUE = re.compile(
 )
 _URL = re.compile(r"https?://[^\s<>\]]+")
 _CARD_ID = re.compile(r"\bE-[A-Z]+-\d+\b")
-_KIND = {"FACT": "사실", "ESTIMATE": "추정", "ASSUMPTION": "가정"}
 _DATES = {"production": "생산", "imports": "수입", "shipments": "출하"}
 
 
@@ -37,7 +37,7 @@ def _plain(value):
 
 
 def _paragraphs(answer):
-    """Exclude markdown tables and citation-only lines from executive prose."""
+    """요약 문단에서 마크다운 표와 출처만 있는 줄을 뺀다."""
     lines = []
     for line in str(answer or "").splitlines():
         line = line.strip()
@@ -63,7 +63,7 @@ def _table(report, title, columns, rows):
 
 
 def _answer_tables(report, answer):
-    """Keep answer-specific time series and scenario tables, including their units."""
+    """답변에 쓰인 시계열과 시나리오 표를 단위와 함께 남긴다."""
     lines = str(answer or "").splitlines()
     pos = 0
     while pos < len(lines):
@@ -84,7 +84,7 @@ def _answer_tables(report, answer):
         title = next((_plain(line) for line in reversed(lines[:start]) if line.strip()), "")
         if not title or len(title) > 80 or title.startswith("|"):
             title = "질문에서 조회한 상세 표"
-        # Wide monthly output repeats the date column, preserving every unit and value.
+        # 열이 많은 월별 표는 날짜 열을 반복해 나누고, 단위와 값은 모두 남긴다.
         for part in range(1, len(cols), 3):
             indices = [0, *range(part, min(len(cols), part + 3))]
             _table(report, title, [cols[i] for i in indices], [[r[i] for i in indices] for r in rows])
@@ -124,7 +124,7 @@ def _provenance(report, calls, answer):
             source = {"id": "", "title": title, "publisher": _plain(entry.get("publisher")), "url": url,
                       "period": f"{through} 실적까지" if through else ""}
             sources[(url, title, source["period"])] = source
-        # Some data queries expose their evidence card as a citation without a separate card call.
+        # 일부 자료 조회는 근거 카드를 따로 부르지 않고 출처 줄로만 돌려준다.
         for citation in result.get("citations", []):
             cid = _CARD_ID.search(citation)
             match = _URL.search(citation)
@@ -142,7 +142,7 @@ def _provenance(report, calls, answer):
         source = {"id": cid, "title": title, "publisher": _plain(card.get("publisher")),
                   "url": url, "period": period}
         sources[(url, title, period, cid)] = source
-        kind = _KIND.get(card.get("kind"), "자료")
+        kind = KIND_LABELS.get(card.get("kind"), "자료")
         if card.get("verification") == "snippet_only":
             kind += " · 원문 재확인 필요"
         elif card.get("verification") == "verified_2pass":
@@ -151,7 +151,7 @@ def _provenance(report, calls, answer):
             kind += " · 반대 근거"
         if card.get("claim_ko"):
             evidence_items.append(f"{cid} · {kind} · {card['claim_ko']}")
-    # Preserve distinct evidence IDs even when multiple claims cite one publication.
+    # 여러 주장이 같은 문헌을 인용해도 근거 ID는 각각 남긴다.
     report["sources"] = [s for s in sources.values() if not s["id"] or s["id"] not in cards]
     report["sources"] += [s for k, s in sources.items() if len(k) == 4]
     return evidence_items
@@ -246,7 +246,7 @@ def _projections(report, calls):
 
 
 def build_report(question, reply, model=None):
-    """Return renderer-ready strings, tables and sources for one completed turn."""
+    """완료된 답변 하나를 PDF로 그릴 문장, 표, 출처로 돌려준다."""
     raw_answer = str(reply.get("answer") or "")
     paragraphs = _paragraphs(raw_answer)
     summary = paragraphs[0] if paragraphs else "선택한 질문에 표시할 분석 결과가 없습니다."
@@ -301,7 +301,7 @@ def build_report(question, reply, model=None):
             report["actions"] = ["답변에 안내된 분석 범위와 입력 조건을 확인합니다."]
         else:
             report["actions"] = ["조회한 조건과 기간을 확인한 뒤 필요한 구매 판단을 별도로 요청합니다."]
-        # Preserve a dated or tabulated answer that does not have a dedicated report view.
+        # 전용 보고서 형식이 없는 답변도 날짜나 표가 있으면 그대로 남긴다.
         if not (report["tables"] or any(c["tool"] == "observed_signals" for c in calls)):
             claims = {c.get("claim_ko") for call in calls for c in call["result"].get("cards", [])}
             _section(report, "질문에 대한 세부 내용",

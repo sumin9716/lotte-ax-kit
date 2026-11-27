@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from .agent_conditions import RATIO_PARAMS
+from .evidence import KIND_LABELS
 
 
 def num(x, digits=1):
@@ -22,7 +23,6 @@ def input_guidance(text):
 
 def cards(result, claims=True):
     lines = []
-    kind = {"FACT": "사실", "ESTIMATE": "추정", "ASSUMPTION": "가정"}
     available = [c for c in result["cards"] if "error" not in c]
     for card, cite in zip(available, result["citations"]):
         mark = " · 원문 재확인 전" if card.get("verification") == "snippet_only" else ""
@@ -30,7 +30,7 @@ def cards(result, claims=True):
         if url.startswith(("https://", "http://")) and cite.endswith(url):
             cite = f"{cite.removesuffix(url)}[원문](<{url}>)"
         if claims:
-            lines.append(f"- {kind[card['kind']]}{mark} · {card['claim_ko']}  \n  {cite}")
+            lines.append(f"- {KIND_LABELS[card['kind']]}{mark} · {card['claim_ko']}  \n  {cite}")
         else:
             lines.append(f"- {cite}{mark}")
     return "\n".join(lines) or "해당하는 저장 근거가 없습니다."

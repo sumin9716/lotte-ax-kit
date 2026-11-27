@@ -40,7 +40,7 @@ def ladder(out, figs):
     fig, ax = plt.subplots(figsize=(8, 4.5))
     colors = [BASE if s in ("전년동월", "최근3개월평균") else BLUE for s in lad["단계"]]
     ax.barh(lad["단계"][::-1], lad["WAPE"][::-1], color=colors[::-1], height=0.55)
-    for i, (s, v) in enumerate(zip(lad["단계"][::-1], lad["WAPE"][::-1])):
+    for i, v in enumerate(lad["WAPE"][::-1]):
         ax.text(v + 0.1, i, f"{v:.1f}%", va="center", color=INK2, fontsize=10)
     ax.set_xlabel("과거 검증 오차 WAPE(%) — 낮을수록 좋음")
     ax.set_title("신호를 하나씩 더할 때의 예측 오차", loc="left", color=INK, fontsize=13)

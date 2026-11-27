@@ -64,11 +64,6 @@ def to_period(v):
         return pd.NaT
 
 
-def to_period_series(s: pd.Series) -> pd.Series:
-    out = s.map(to_period)
-    return out
-
-
 # ------------------------------------------------------------------ 숫자·단위
 def to_number(v) -> float:
     """'1,234', ' 12.5 ', '(300)', '300-'(SAP 음수), '-' 같은 표기를 숫자로 바꾼다."""

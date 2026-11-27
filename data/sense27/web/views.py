@@ -8,6 +8,7 @@ from itertools import groupby
 from markupsafe import Markup, escape
 
 from sense27 import agent_views, report_data, series, tools
+from sense27.evidence import KIND_LABELS, VERIFICATION_LABELS
 from sense27.judgment_comparison import completed_judgment, production_window, judgment_comparison
 
 
@@ -120,9 +121,6 @@ def _answer_html(text):
 def _counter_cards(trace):
     if not trace or trace[0]["tool"] != "search_evidence" or trace[0].get("args", {}).get("stance") != "counter":
         return []
-    verification = {"brief": "대회 브리핑", "snippet_only": "검색 결과 발췌 · 원문 재확인 전",
-                    "page_fetched": "원문 열람", "verified_2pass": "독립 재검증 완료"}
-    kinds = {"FACT": "사실", "ESTIMATE": "추정", "ASSUMPTION": "가정"}
     cards = {}
     for call in trace:
         if call["tool"] not in {"search_evidence", "get_evidence"}:
@@ -136,8 +134,8 @@ def _counter_cards(trace):
                           "period": card.get("period", ""), "date": card.get("published", ""),
                           "notes": card.get("notes", ""), "title": card.get("source_title", ""),
                           "url": report_data._public_url(card.get("url") or ""),
-                          "verification": verification.get(card.get("verification"), card.get("verification", "")),
-                          "kind": kinds.get(card.get("kind"), card.get("kind", ""))}
+                          "verification": VERIFICATION_LABELS.get(card.get("verification"), card.get("verification", "")),
+                          "kind": KIND_LABELS.get(card.get("kind"), card.get("kind", ""))}
     return list(cards.values())
 
 

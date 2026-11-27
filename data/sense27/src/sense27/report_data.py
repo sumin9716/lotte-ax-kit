@@ -5,6 +5,7 @@ import re
 from urllib.parse import parse_qsl, urlsplit
 
 from . import agent_views, series
+from .evidence import KIND_LABELS
 
 _SECRET_FIELD = re.compile(r"(?i)(?:api[_-]?key|access[_-]?token|service[_-]?key|secret|authorization|인증키)")
 _SECRET_VALUE = re.compile(
@@ -13,7 +14,6 @@ _SECRET_VALUE = re.compile(
 )
 _URL = re.compile(r"https?://[^\s<>\]]+")
 _CARD_ID = re.compile(r"\bE-[A-Z]+-\d+\b")
-_KIND = {"FACT": "사실", "ESTIMATE": "추정", "ASSUMPTION": "가정"}
 _DATES = {"production": "생산", "imports": "수입", "shipments": "출하"}
 
 
@@ -142,7 +142,7 @@ def _provenance(report, calls, answer):
         source = {"id": cid, "title": title, "publisher": _plain(card.get("publisher")),
                   "url": url, "period": period}
         sources[(url, title, period, cid)] = source
-        kind = _KIND.get(card.get("kind"), "자료")
+        kind = KIND_LABELS.get(card.get("kind"), "자료")
         if card.get("verification") == "snippet_only":
             kind += " · 원문 재확인 필요"
         elif card.get("verification") == "verified_2pass":

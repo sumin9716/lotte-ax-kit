@@ -18,6 +18,7 @@ sys.path.insert(0, str(PROJECT / "src"))
 from sense27 import agent_views
 from sense27.agent_app import Conversation
 from sense27.claude_config import claude_settings
+from sense27.evidence import KIND_LABELS, VERIFICATION_LABELS
 from sense27.evidence_panel import counter_panel_cards, show_counter_panel
 from sense27.judgment_comparison import judgment_comparison
 from sense27.markets import MARKET_CODES, PRODUCT_CODES
@@ -38,9 +39,6 @@ TOOL_NAMES = {
     "search_evidence": "근거 검색", "get_evidence": "근거 원문 정보 조회",
     "calendar_events": "시장 일정 조회",
 }
-VERIFICATION = {"brief": "대회 브리핑", "snippet_only": "검색 결과 발췌 · 원문 재확인 전",
-                "page_fetched": "원문 열람", "verified_2pass": "독립 재검증 완료"}
-KIND = {"FACT": "사실", "ESTIMATE": "추정", "ASSUMPTION": "가정"}
 COLORS = ["#064975", "#DA291C", "#337765", "#50617B"]
 REPORT_FORMAT_VERSION = 2
 LEAD_EXAMPLE = "발주시차가 두 달이면 지금 일본향 ABS 공급 준비를 앞당겨야 하나요?"
@@ -257,7 +255,7 @@ def show_source(card):
         title = f"[{title}](<{href}>)"
     publication = card.get("published") or "게시일 미확인"
     st.caption(answer_markdown(f"{card['id']} · {literal(card['publisher'])} · {publication} · "
-                               f"{VERIFICATION.get(card['verification'], card['verification'])}  \n{title}"))
+                               f"{VERIFICATION_LABELS.get(card['verification'], card['verification'])}  \n{title}"))
 
 
 def evidence_for_turn(trace):
@@ -469,7 +467,7 @@ def render_turn(session, number, mode, session_key):
                     st.markdown(literal(note))
                 for card in detail_cards:
                     if "error" not in card:
-                        st.markdown(f"**{KIND.get(card['kind'], card['kind'])}** · {literal(card['claim_ko'])}")
+                        st.markdown(f"**{KIND_LABELS.get(card['kind'], card['kind'])}** · {literal(card['claim_ko'])}")
                         if card.get("period"):
                             st.caption(f"자료 기간  {literal(card['period'])}")
                     show_source(card)

@@ -44,23 +44,21 @@ def theme(chart: alt.Chart) -> alt.Chart:
             .configure_view(stroke=None))
 
 
-def fmt_band_mult(meta: dict) -> str:
+def fmt_band_mult(meta: dict | None) -> str:
     """run_meta의 '구간_배수'를 문구로. 없거나 형식이 이상하면 빈 문자열."""
-    try:
-        v = (meta or {}).get("구간_배수")
-        if isinstance(v, bool) or v is None:
-            return ""
-        if isinstance(v, (int, float)):
-            return f"구간 배수 {v:g}"
-        if isinstance(v, dict):
-            parts = []
-            for k in sorted(v, key=lambda x: int(x) if str(x).isdigit() else 99):
-                x = v[k]
-                if isinstance(x, (int, float)) and not isinstance(x, bool) and str(k).isdigit():
-                    parts.append(f"M+{int(k)} {x:g}")
-            return "차수별 구간 배수: " + " · ".join(parts) if parts else ""
-    except Exception:
-        pass
+    v = meta.get("구간_배수") if isinstance(meta, dict) else None
+    if isinstance(v, bool) or v is None:
+        return ""
+    if isinstance(v, (int, float)):
+        return f"구간 배수 {v:g}"
+    if isinstance(v, dict):
+        parts = []
+        # 차수 키는 JSON을 거쳐 문자열('1', '2')로 온다. 숫자가 아닌 키는 건너뛴다.
+        for k in sorted(v, key=lambda x: int(x) if str(x).isdecimal() else 99):
+            x = v[k]
+            if isinstance(x, (int, float)) and not isinstance(x, bool) and str(k).isdecimal():
+                parts.append(f"M+{int(k)} {x:g}")
+        return "차수별 구간 배수: " + " · ".join(parts) if parts else ""
     return ""
 
 

@@ -40,7 +40,7 @@ app.py         Streamlit 화면(개요·예측·경고/승인·Agent·자료)
 
 ## 스킬(.claude/skills)
 kickoff · profile-data · build-adapter · trap-hunt · error-autopsy · add-signal · leak-test · agent-eval · checkpoint · impact-calc · deck-figures · submit-check · demo-check.
-스크립트는 `scripts/py`(가상환경 파이썬)로 실행한다. 언제 무엇을 쓰는지는 README의 스킬 표.
+스크립트는 `scripts/py`(가상환경 파이썬)로 실행한다. 언제 무엇을 쓰는지는 docs/00_진행_절차.md의 스킬 표.
 
 ## 명령
 - 전체 실행: `python scripts/run_pipeline.py` (본선: `--adapter adapters.contest --raw data/raw`)

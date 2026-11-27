@@ -5,7 +5,8 @@ import pytest
 
 @pytest.fixture
 def world_app(monkeypatch):
-    from streamlit.testing.v1 import AppTest
+    # 화면 테스트는 선택 의존성(.[app])이 있을 때만 돈다. 없으면 픽스처 오류 대신 건너뛴다.
+    AppTest = pytest.importorskip("streamlit.testing.v1").AppTest
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     path = Path(__file__).resolve().parents[1] / "ui" / "app.py"

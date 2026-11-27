@@ -25,7 +25,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / ".claude" / "gate_state.json"
 MANIFEST = ROOT / ".claude" / "gate_raw.json"
-PY = str(ROOT / ".venv" / "bin" / "python")
+# scripts/py와 같은 규칙: 저장소의 가상환경이 없으면 이 훅을 실행한 파이썬으로 검사한다.
+_VENV_PY = ROOT / ".venv" / "bin" / "python"
+PY = str(_VENV_PY) if _VENV_PY.exists() else sys.executable
 WARNLOG = ROOT / ".claude" / "gate_warnings.log"
 MAX_BLOCKS = 3  # 이만큼 막은 뒤 그다음 시도는 통과
 

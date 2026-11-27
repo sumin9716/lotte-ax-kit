@@ -73,4 +73,4 @@ SCM의 다음 자료는 **고객별 발주·실제 조달기간·기종별 대�
 | 본선 과제 요약 | `docs/ref/본선_과제_요약.md` |
 | 시나리오 가정, 공식 통계·근거 카드 | `data/sense27/data/scenarios/japan_rac_2027.yaml`, `data/sense27/data/evidence/`, `data/sense27/docs/06_데이터_노트.md` |
 | 판정 폭과 사업 기회, 효율 기준의 원문 해석 | `data/sense27/docs/DECISIONS.md`, `data/sense27/docs/conflicts.md` |
-| 예측·판정 검증과 시연 순서 | `data/sense27/docs/eval_report.md`, `data/sense27/docs/process/digest_r2_judge.md`, `data/sense27/docs/05_시연_발표.md` |
+| 예측·판정 검증과 시연 순서 | `data/sense27/docs/eval_report.md`, `data/sense27/docs/digest_r2_judge.md`, `data/sense27/docs/05_시연_발표.md` |

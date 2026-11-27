@@ -128,8 +128,7 @@ data/sense27/            SENSE-27 (본선 제출물)
   ui/app.py, web/        Streamlit 화면, FastAPI·HTMX 화면
   data/                  공개 통계(series), 시나리오 가정, 근거 카드, 2027 일정, 학습 모델 전망
   tests/, evals/         테스트(계약 포함), 골든·회귀 질문 평가와 과거 재생·학습 모델 실험
-  docs/                  주제 선정, 아키텍처, 데이터 노트, 결정 기록, 발표 자료, 검증 보고
-  docs/process/          라운드별 작업 기록
+  docs/                  주제 선정, 아키텍처, 데이터 노트, 결정 기록, 발표 자료, 검증 보고, 라운드별 작업 기록(digest_r*.md)
 kit/, adapters/, app.py  수요예측 키트와 모의 과제팩 어댑터, 화면
 scripts/                 파이프라인 실행, 점검 스크립트, 팀 실행기
 data/sample/mock_pack/   가상 모의 과제팩

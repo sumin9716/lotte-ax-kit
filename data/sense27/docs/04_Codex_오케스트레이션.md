@@ -10,7 +10,7 @@ OpenAI가 공개한 방식(https://openai.com/index/navier-stokes-solution/, 202
 |---|---|
 | 에이전트를 그룹으로 나누고 그룹마다 문제의 다른 변형을 줬다 | **구현**: 같은 명세를 서로 보지 않는 세 에이전트가 따로 구현한다. **근거**: 지지 조와 반대 조를 따로 둔다 |
 | Codex가 그룹별로 쓸모 있는 결과를 모아 정리했다 | 세 구현에 참여하지 않은 팀원이 출력을 대조하고, 해당 파일의 담당자가 검토 결과를 반영한다 |
-| 후속 프롬프트를 에이전트 자신의 중간 결과로 만들었다 | 다음 라운드는 `docs/process/digest_r<N>_*.md`와 `docs/DECISIONS.md`를 읽는 것으로 시작한다 |
+| 후속 프롬프트를 에이전트 자신의 중간 결과로 만들었다 | 다음 라운드는 `docs/digest_r<N>_*.md`와 `docs/DECISIONS.md`를 읽는 것으로 시작한다 |
 | 결과를 Lean으로 형식 검증했다 | 사람이 믿어 주는 대신 **기계가 통과시키는 게이트**: `make check`, `make accept`, 구현 간 출력 대조, 근거 2회 검증, 골든 질문 채점 |
 
 리드는 구현과 검증을 서로 다른 팀원에게 배정한다. 여러 후보가 필요한 라운드는 기존 여섯 세션에서 차례를 나눠 수행한다.
@@ -80,7 +80,7 @@ AGENTS.md, docs/03_아키텍처.md 3절, src/sense27/forecast.py의 docstring, t
    b. 세 후보에 같은 입력(시나리오 4개 × 조건 변경 20가지 × 발주시차 0~3 × as_of 3가지)을 넣어 출력을 대조한다.
       1e-6 넘게 다른 입력, 세 출력, 각 구현의 해석을 리드에게 보내 docs/DECISIONS.md에 기록할 수 있도록 한다.
    c. 계약 테스트를 전부 통과하고 다수와 일치하는 후보를 리드에게 보고하고 S1이 src/sense27/forecast.py에 반영한다.
-3) 확정본으로 make check와 make accept(-k forecast)를 통과시키고, docs/process/digest_r1_eng.md를 10줄 이내로 쓴다:
+3) 확정본으로 make check와 make accept(-k forecast)를 통과시키고, docs/digest_r1_eng.md를 10줄 이내로 쓴다:
    확정한 후보, 모호했던 지점, 계약 테스트가 명세와 어긋난다고 본 곳(있으면), 4개 시나리오의 2027년 연간 지수.
 
 계약 테스트와 data/scenarios/는 고치지 않는다. 어긋난다고 판단하면 DECISIONS.md에 적고 멈춘다.
@@ -107,7 +107,7 @@ S3가 기존 카드의 검증 상태와 미해결 질문 목록을 확인한다.
 4) 새 카드를 10장씩 묶어 작성에 참여하지 않은 팀원에게 원문 2차 검증을 배정한다.
 5) S3는 독립 검토를 통과한 카드만 정본에 반영하고 출처 간 불일치를 docs/conflicts.md에 기록한다.
    새 달 통계가 들어오면 data/series/ CSV, tests/test_data.py의 기대값과 근거 카드 값을 함께 갱신한다.
-   make check 통과를 확인한 뒤 docs/process/digest_r1_ev.md를 10줄 이내로 쓴다.
+   make check 통과를 확인한 뒤 docs/digest_r1_ev.md를 10줄 이내로 쓴다.
 
 시나리오 파일의 가정 값은 고치지 않는다. 값을 바꿀 근거가 생기면 docs/DECISIONS.md에 제안으로 적는다.
 배정한 조사와 독립 검토가 완료되면, 검증 통과·반려 수와 질문 A~F의 답을 표로 보고하라.
@@ -137,16 +137,16 @@ S5가 세 유형의 반례를 20문항씩 구성하고 다른 팀원이 독립 �
 ### R2 — 판정 도구, 가정 보정 (G1 뒤)
 
 ```text
-[S2 판정] docs/DECISIONS.md의 G1 결정과 docs/process/digest_r1_eng.md를 먼저 읽어라.
+[S2 판정] docs/DECISIONS.md의 G1 결정과 docs/digest_r1_eng.md를 먼저 읽어라.
 docs/03_아키텍처.md 4절과 tests/contract/test_judge_contract.py대로 judge.py의 now / replay를 구현한다.
 S2와 리드가 지정한 다른 팀원 한 명이 scratch/judge_a, scratch/judge_b에 독립 구현한다.
 작성에 참여하지 않은 팀원이 R1-S1의 절차로 두 커밋을 대조한다. S2가 검토된 변경을 반영한다.
 완료 기준: make accept 전부 통과, make check 통과.
-확정 뒤 judge.replay("2025-12", 최신 달, 발주시차 1·2·3)의 결과 표를 docs/process/digest_r2_judge.md에 남긴다.
+확정 뒤 judge.replay("2025-12", 최신 달, 발주시차 1·2·3)의 결과 표를 docs/digest_r2_judge.md에 남긴다.
 ```
 
 ```text
-[S3 근거] docs/process/digest_r1_ev.md와 DECISIONS.md를 먼저 읽어라.
+[S3 근거] docs/digest_r1_ev.md와 DECISIONS.md를 먼저 읽어라.
 1) 가정마다 두 방법으로 기준점을 추산한다. 리드는 독립 추산을 기존 두 팀원에게 배정한다.
    예) 반납 기간: ① 2019년 소비세 선례의 월별 생산 ② 2020년도 고점 뒤 연도별 출하.
    예) 일본 내 생산 몫: ① 생산동태통계의 생산·受入 ② 수입 통계와 공업회 출하.
@@ -193,6 +193,6 @@ make strict 결과를 docs/ai_usage_log.md에 '시작 시점 대비' 표로 남�
 
 팀원은 변경 경로와 재현 명령·결과를 보낸다(커밋 권한이 있으면 커밋도). 리드가 커밋한 뒤 다른 팀원이 그 커밋으로 재현한다.
 
-- **G1**: `make check`와 `make accept` 출력 끝부분 + `docs/DECISIONS.md` + `python -m sense27.cli tool compare_scenarios '{"lead_months": 2}'` 출력 + `docs/process/digest_r1_*.md`
+- **G1**: `make check`와 `make accept` 출력 끝부분 + `docs/DECISIONS.md` + `python -m sense27.cli tool compare_scenarios '{"lead_months": 2}'` 출력 + `docs/digest_r1_*.md`
 - **G2**: 시연 질문의 실제 답변 원문 + `docs/eval_report.md` 최신 요약 + `judge_replay` 결과 표
 - **G3**: 발표 PPTX, PDF 대체본, 발표자 노트, 예상 질문(`docs/05_시연_발표.md`) + 5장 90초(3:25~4:55) 전환 리허설 기록(`python3 scripts/rehearse_switch_log.py`)

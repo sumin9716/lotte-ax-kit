@@ -14,7 +14,7 @@
 
 ### 표 1. 평년 기준선에 따른 초과분과 발주 판정
 
-일본 경제산업성 생산동태통계에서 4.0kW 이하 분리형 에어컨 실내기의 제조사 판매와 일본 내 생산을 사용했다. 급증 전 편향은 2025년 1~8월 각 달의 `실적 ÷ 동월 기준선 − 1`을 단순 평균한 값이다. 누적 초과분은 2025년 9월~2026년 9월의 월별 `실적 − 동월 기준선`을 더한 값이다. [저장한 월별 원자료](../../data/series/japan_ac_production_monthly_meti.csv)
+일본 경제산업성 생산동태통계에서 4.0kW 이하 분리형 에어컨 실내기의 제조사 판매와 일본 내 생산을 사용했다. 급증 전 편향은 2025년 1~8월 각 달의 `실적 ÷ 동월 기준선 − 1`을 단순 평균한 값이다. 누적 초과분은 2025년 9월~2026년 9월의 월별 `실적 − 동월 기준선`을 더한 값이다. [저장한 월별 원자료](../data/series/japan_ac_production_monthly_meti.csv)
 
 | 동월 기준선 | 급증 전 판매 편향 | 급증 전 생산 편향 | 누적 판매 초과분(대) | 누적 생산 초과분(대) | 일본 내 생산 몫 | 최근 3개월 판매 초과율 | 2027년 1~3월 평균지수 | 10% 판정 | 15% 판정 |
 |---|---:|---:|---:|---:|---:|---:|---:|---|---|
@@ -26,11 +26,11 @@
 
 현재 기준선은 급증 전부터 판매를 낮게, 생산을 높게 잡았다. 기준선을 분모로 보면 판매 실적은 평균 12.02% 높고 생산 실적은 1.80% 낮았다. (e)는 이 수준 차이를 반영해 (a)의 열두 달 판매 기준선에 `1.1201797602403545`, 생산 기준선에 `0.9820134813705845`를 각각 곱했다. 누적 판매 초과분 약 184만 대와 일본 내 생산 몫 14.5%는 (a)에 따른 값이다. (e)에서는 판매 초과분이 약 111만 대로 줄고 생산 초과분은 늘어 생산 몫이 29.1%가 된다.
 
-일본 내 생산 몫은 누적 생산 초과분을 누적 판매 초과분으로 나눈 값이다. 최근 판매 초과율은 2026년 7~9월 각 달의 판매 초과율을 단순 평균했다. 판정 도구와 같이 두 비율을 소수 셋째 자리로 반올림하고 허용 범위를 적용했다. 월별 지수는 `100 + 100 × 생산 몫 × 판매 초과율 × 동월 판매 기준선 ÷ 동월 생산 기준선`이다. 1~3월 세 지수의 단순 평균이 110 이상이면 폭 10%에서, 115 이상이면 폭 15%에서 ‘앞당김’이다. [관측값 계산](../../src/sense27/signals.py) · [발주 판정](../../src/sense27/judge.py)
+일본 내 생산 몫은 누적 생산 초과분을 누적 판매 초과분으로 나눈 값이다. 최근 판매 초과율은 2026년 7~9월 각 달의 판매 초과율을 단순 평균했다. 판정 도구와 같이 두 비율을 소수 셋째 자리로 반올림하고 허용 범위를 적용했다. 월별 지수는 `100 + 100 × 생산 몫 × 판매 초과율 × 동월 판매 기준선 ÷ 동월 생산 기준선`이다. 1~3월 세 지수의 단순 평균이 110 이상이면 폭 10%에서, 115 이상이면 폭 15%에서 ‘앞당김’이다. [관측값 계산](../src/sense27/signals.py) · [발주 판정](../src/sense27/judge.py)
 
 ### 표 2. B 시나리오에서 가정 하나를 바꿨을 때의 지수와 판정
 
-‘4월부터 빠른 반동’의 기본 연간 생산지수는 95.43, 1~3월 평균지수는 112.71이다. 각 행에서 가정 하나만 허용 범위의 낮은 값과 높은 값으로 바꿨다. 화살표는 그 입력 순서다. 연간지수는 `연간 생산 합계 ÷ 연간 기준선 생산 합계 × 100`이고, 변화 폭은 반올림 전 양 끝 지수의 절대 차이다. 판정 폭을 바꾸는 마지막 행 외에는 10% 폭을 적용했다. [가정별 허용 범위](../../data/scenarios/japan_rac_2027.yaml) · [조건 변경 계산](../../src/sense27/forecast.py)
+‘4월부터 빠른 반동’의 기본 연간 생산지수는 95.43, 1~3월 평균지수는 112.71이다. 각 행에서 가정 하나만 허용 범위의 낮은 값과 높은 값으로 바꿨다. 화살표는 그 입력 순서다. 연간지수는 `연간 생산 합계 ÷ 연간 기준선 생산 합계 × 100`이고, 변화 폭은 반올림 전 양 끝 지수의 절대 차이다. 판정 폭을 바꾸는 마지막 행 외에는 10% 폭을 적용했다. [가정별 허용 범위](../data/scenarios/japan_rac_2027.yaml) · [조건 변경 계산](../src/sense27/forecast.py)
 
 | 바꾼 가정 | 낮은 값 → 높은 값 | 연간 생산지수 | 연간 변화 폭(포인트) | 1~3월 평균지수 | 1~3월 변화 폭(포인트) | 11월 발주 판정 |
 |---|---|---|---:|---|---:|---|
@@ -42,7 +42,7 @@
 | 남은 선구매 기간의 판매 초과율 | 0% → 100% | 95.07 → 95.90 | 0.83 | 100.00 → 129.55 | 29.55 | 유지 → 앞당김 |
 | 판정 폭 | 5% → 25% | 95.43 → 95.43 | 0.00 | 112.71 → 112.71 | 0.00 | 앞당김 → 유지 |
 
-연간 생산지수를 가장 크게 움직인 가정은 줄어드는 물량 중 일본 내 생산 몫(D-03, 23.68포인트)이다. 다음은 초과분 중 선구매 비율(10.90포인트)과 늘어나는 물량 중 일본 내 생산 몫(9.49포인트)이다. 반동은 가장 일러도 4월부터여서, 1~3월 생산지수를 움직여 지금의 발주 판정을 바꾸는 가정은 늘어나는 물량 중 일본 내 생산 몫과 남은 기간의 판매 초과율이다. 판정 폭은 같은 1~3월 평균지수 112.71에서도 행동 기준을 바꾼다. [사람이 결정할 가정 D-02·D-03](../DECISIONS.md)
+연간 생산지수를 가장 크게 움직인 가정은 줄어드는 물량 중 일본 내 생산 몫(D-03, 23.68포인트)이다. 다음은 초과분 중 선구매 비율(10.90포인트)과 늘어나는 물량 중 일본 내 생산 몫(9.49포인트)이다. 반동은 가장 일러도 4월부터여서, 1~3월 생산지수를 움직여 지금의 발주 판정을 바꾸는 가정은 늘어나는 물량 중 일본 내 생산 몫과 남은 기간의 판매 초과율이다. 판정 폭은 같은 1~3월 평균지수 112.71에서도 행동 기준을 바꾼다. [사람이 결정할 가정 D-02·D-03](DECISIONS.md)
 
 ### 해석의 한계와 남은 결정
 
@@ -130,7 +130,7 @@ PY
 
 ## 평년 기준선 결정 자료(D-03)
 
-발표 전에는 현행 기준선을 쓴다. 선택할 안은 첫 행의 **2021~2024년 동월 평균**과 마지막 행의 **급증 전 수준 보정**이다. **발주시차 2개월·판정 폭 10%에서는 다섯 기준선 모두 앞당김**이다. 폭 15%에서는 2021~2024년 평균과 2022~2024년 평균에서 유지, 나머지 세 기준선에서 앞당김이다. [D-03 결정 기록](../DECISIONS.md)
+발표 전에는 현행 기준선을 쓴다. 선택할 안은 첫 행의 **2021~2024년 동월 평균**과 마지막 행의 **급증 전 수준 보정**이다. **발주시차 2개월·판정 폭 10%에서는 다섯 기준선 모두 앞당김**이다. 폭 15%에서는 2021~2024년 평균과 2022~2024년 평균에서 유지, 나머지 세 기준선에서 앞당김이다. [D-03 결정 기록](DECISIONS.md)
 
 | 동월 기준선 | 급증 전 편향(판매 / 생산) | 누적 판매 초과분(대) | 생산 초과분 ÷ 판매 초과분 | 최근 3개월 판매 초과율 | 1~3월 평균지수 | 판정(폭 10% / 15%) | 2027년 연간 생산지수(A / B / C / D) |
 |---|---:|---:|---:|---:|---:|---|---|
@@ -149,7 +149,7 @@ PY
 
 과거 검증에서 조건부 전망 / 평년의 물량 가중 오차율(WAPE)은 발주 익월 10건에서 8.97% / 9.74%→8.65% / 10.49%(E-JP-221), 같은 10개 실적 기준월에서 1~3개월 뒤를 본 30건에서 7.25% / 7.21%→7.75% / 8.00%(E-JP-222)다. E-JP-005의 2025년 생산 평균 절대 백분율 오차는 5.05%→5.56%이며, 보정안은 평가 연도의 1~8월로 수준을 맞췄다. E-JP-007의 28/60개월은 2021~2025년의 각 연도를 하나씩 뺀 비교여서 기준선만 바꾸면 그대로다.
 
-현행에서 수준 보정으로 바꾸면 전망 계약의 `test_shape` 월 기준선 48개, `test_months_before_april_follow_domestic_share_up` 생산값 12개, `test_excess_is_observed_part_plus_assumed_part` 물량 4개, 판정 계약의 `test_action_follows_three_month_window_and_band` 평균지수 16개가 자동 재계산된다. 교체할 고정 통계 기대값은 0개다. 다섯 안 모두 41/41 통과했다. 보정안의 일반 데이터 검사는 기존 카드·실적 기대값에서 9건이 실패했다. [test_forecast_contract.py](../../tests/contract/test_forecast_contract.py) · [test_judge_contract.py](../../tests/contract/test_judge_contract.py) · [test_data.py](../../tests/test_data.py)
+현행에서 수준 보정으로 바꾸면 전망 계약의 `test_shape` 월 기준선 48개, `test_months_before_april_follow_domestic_share_up` 생산값 12개, `test_excess_is_observed_part_plus_assumed_part` 물량 4개, 판정 계약의 `test_action_follows_three_month_window_and_band` 평균지수 16개가 자동 재계산된다. 교체할 고정 통계 기대값은 0개다. 다섯 안 모두 41/41 통과했다. 보정안의 일반 데이터 검사는 기존 카드·실적 기대값에서 9건이 실패했다. [test_forecast_contract.py](../tests/contract/test_forecast_contract.py) · [test_judge_contract.py](../tests/contract/test_judge_contract.py) · [test_data.py](../tests/test_data.py)
 
 <details><summary>연간지수·과거 오차율 재현 명령 (1697a13, 저장소 루트)</summary>
 
@@ -185,7 +185,7 @@ PY
 | 기본 Attention-LSTM | 19.16% | 9/9 |
 | 트리 부스팅 | 19.95% | 9/9 |
 
-**질의응답 참고.** 2024년과 2025년 9월 실적에서 각각 다음 해를 예측한 21개월 비교다. 선구매 시나리오의 관측 재생은 2025년 9월 실적부터 가능하다. 아래 표의 LSTM은 재조정 버전이며, 이 버전을 위와 같은 9개월로 평가하면 17.68%다. [평가 설계와 산출 명령](../../README.md#attention-lstm과-트리-부스팅-비교)
+**질의응답 참고.** 2024년과 2025년 9월 실적에서 각각 다음 해를 예측한 21개월 비교다. 선구매 시나리오의 관측 재생은 2025년 9월 실적부터 가능하다. 아래 표의 LSTM은 재조정 버전이며, 이 버전을 위와 같은 9개월로 평가하면 17.68%다. [평가 설계와 산출 명령](../README.md#attention-lstm과-트리-부스팅-비교)
 
 | 모형 | 2025년 1월~2026년 9월 WAPE | 실적보다 낮게 예측한 달 |
 |---|---:|---:|
@@ -217,15 +217,15 @@ PY
 | 국내 출하 · 2019 | 2019-10~2020-03 | 6 | 243,786 | 미도달 · 초과분의 36.66% |
 | 국내 출하 · 2014 | 2014-05~12 | 8 | 1,004,562 | 두 정의 모두 2014-07 · 미달 3개월째 |
 
-S2 독립 계산과 2019년 7~9월 판매 순초과분 −225,862대, 이후 6개월의 판매 부족분 439,207대·생산 부족분 274,319대, 부족분의 생산 몫 62.46%가 일치했다. E-JP-220의 10월 판매 −43.4%·생산 +17.6%는 9월 대비 전월비다. [METI 과거 월보](../../data/series/jp_ac_production_historical_meti.csv) · [공업회 국내 출하](../../data/series/jp_household_ac_shipments_monthly_industry.csv)
+S2 독립 계산과 2019년 7~9월 판매 순초과분 −225,862대, 이후 6개월의 판매 부족분 439,207대·생산 부족분 274,319대, 부족분의 생산 몫 62.46%가 일치했다. E-JP-220의 10월 판매 −43.4%·생산 +17.6%는 9월 대비 전월비다. [METI 과거 월보](../data/series/jp_ac_production_historical_meti.csv) · [공업회 국내 출하](../data/series/jp_household_ac_shipments_monthly_industry.csv)
 
-**사용 등급은 질의응답이다.** 가격이 정해진 날 바뀐 두 사건에서도 기간 선택에 따라 반납률이 달라진다. 사업자별·구분별로 연간 출하 대수를 가중해 효율을 평가하는 2027년 규제의 반동 비율·기간은 시나리오 가정으로 둔다. [공식 규정 E-JP-100](../../data/evidence/japan_rac.jsonl)
+**사용 등급은 질의응답이다.** 가격이 정해진 날 바뀐 두 사건에서도 기간 선택에 따라 반납률이 달라진다. 사업자별·구분별로 연간 출하 대수를 가중해 효율을 평가하는 2027년 규제의 반동 비율·기간은 시나리오 가정으로 둔다. [공식 규정 E-JP-100](../data/evidence/japan_rac.jsonl)
 
-저장소 루트의 재현 명령은 `sed -n '/^# S1 표 계산 시작$/,/^# S1 표 계산 끝$/p' data/sense27/docs/process/digest_r1_eng.md | PYTHONPATH=data/sense27/src .venv/bin/python -B -`이다. [계산 코드](#원자료로-두-자료-재현)
+저장소 루트의 재현 명령은 `sed -n '/^# S1 표 계산 시작$/,/^# S1 표 계산 끝$/p' data/sense27/docs/digest_r1_eng.md | PYTHONPATH=data/sense27/src .venv/bin/python -B -`이다. [계산 코드](#원자료로-두-자료-재현)
 
 ## 2027년 혼합 전망과 네 시나리오의 월별 생산량
 
-2026년 9월 실적 기준 일본 내 4.0kW 이하 분리형 실내기, 단위 대. 혼합은 앱에 발행한 월별 정수값이다. 범위 안팎은 이 값을 네 기본 시나리오의 반올림 전 최저·최고와 비교했으며 표의 경계는 1대로 반올림했다. [혼합 전망 JSON](../../data/models/production_ensemble_2027.json) · [네 경로 계산](../../src/sense27/forecast.py)
+2026년 9월 실적 기준 일본 내 4.0kW 이하 분리형 실내기, 단위 대. 혼합은 앱에 발행한 월별 정수값이다. 범위 안팎은 이 값을 네 기본 시나리오의 반올림 전 최저·최고와 비교했으며 표의 경계는 1대로 반올림했다. [혼합 전망 JSON](../data/models/production_ensemble_2027.json) · [네 경로 계산](../src/sense27/forecast.py)
 
 | 생산월 | 혼합 전망 | 시나리오 최저 | 시나리오 최고 | 혼합의 위치 |
 |---|---:|---:|---:|---|
@@ -315,7 +315,7 @@ print("1~3월 평균지수 · 계절 평균, 혼합, 시나리오", f"{seasonal_
 **답변 수치 재현.** 저장소 루트에서 실행한다. `SENSE27_RESULTS`는 동결된 실험 산출물 폴더다. 메인 작업 폴더에서 실행하면 `outputs/sense27`을 쓰고, S1 작업 폴더에서는 아래 경로를 쓴다. 백분율 오차는 월별 절대오차 합을 실적 합으로 나눈 값이고, 여름의 편향은 부호 있는 오차 합을 실적 합으로 나눈 값이다.
 
 ```sh
-sed -n '/^# S1 방어 답변 계산 시작$/,/^# S1 방어 답변 계산 끝$/p' data/sense27/docs/process/digest_r1_eng.md |
+sed -n '/^# S1 방어 답변 계산 시작$/,/^# S1 방어 답변 계산 끝$/p' data/sense27/docs/digest_r1_eng.md |
   SENSE27_RESULTS=../lotte-ax-kit/outputs/sense27 PYTHONPATH=data/sense27/src .venv/bin/python -B -
 ```
 
@@ -419,9 +419,9 @@ for changes in ([], [{"param": "domestic_share_up", "op": "set", "value": 0.10}]
 **재현 명령** (저장소 루트). 첫 명령은 네 표에 사용한 도구 응답을, 둘째는 전망 경로에서 독립 계산한 D-11 대조 결과를 출력한다.
 
 ```sh
-sed -n '/^# S1 조건표 시작$/,/^# S1 조건표 끝$/p' data/sense27/docs/process/digest_r1_eng.md |
+sed -n '/^# S1 조건표 시작$/,/^# S1 조건표 끝$/p' data/sense27/docs/digest_r1_eng.md |
   PYTHONPATH=data/sense27/src .venv/bin/python -B -
-sed -n '/^# S1 D11 대조 시작$/,/^# S1 D11 대조 끝$/p' data/sense27/docs/process/digest_r1_eng.md |
+sed -n '/^# S1 D11 대조 시작$/,/^# S1 D11 대조 끝$/p' data/sense27/docs/digest_r1_eng.md |
   PYTHONPATH=data/sense27/src .venv/bin/python -B -
 ```
 
@@ -636,7 +636,7 @@ print(series.ym(dates[0]), series.ym(dates[-1]), len(dates), dict(counts))
 
 **20초 노트** · “빠른 반동을 가정하면 3월 주문부터 줄입니다. 그때는 아직 4월 생산을 모릅니다. 6월에 4월 실적으로 가정을 처음 점검하고, 8월에는 두 경로가 10포인트 넘게 벌어지는 6월의 생산을 확인합니다.”
 
-**출처·재현** · [판정 명세 4절](../03_아키텍처.md), `reduce_order_from`·`reduce_checked_until`·`axes`·`distinguishable_from` · `PYTHONPATH=data/sense27/src .venv/bin/python -B -m sense27.cli tool judge_now '{"as_of":"2026-09","lead_months":2}'`
+**출처·재현** · [판정 명세 4절](03_아키텍처.md), `reduce_order_from`·`reduce_checked_until`·`axes`·`distinguishable_from` · `PYTHONPATH=data/sense27/src .venv/bin/python -B -m sense27.cli tool judge_now '{"as_of":"2026-09","lead_months":2}'`
 
 ### B3. 과거 발주 판정이 얼마나 맞았는지 어떻게 확인했나요?
 
@@ -654,7 +654,7 @@ print(series.ym(dates[0]), series.ym(dates[-1]), len(dates), dict(counts))
 
 **20초 노트** · “발주 다음 달에는 조건부 전망이, 세 달을 모으면 평년이 더 정확했습니다. 15% 규칙은 매번 유지였고 여름 급증은 놓쳤습니다. 예상과 실적의 차이를 나눠 보니 판매 초과율의 기여가 더 컸습니다.”
 
-**출처·재현** · [조건부 전망 재생](../../evals/backtest_prebuy.py), [D-02 결정 기록](../DECISIONS.md), [S2의 오차 분해와 판정 재생](digest_r2_judge.md#놓친-급증의-원인과-대안-규칙2026-11-24) · `.venv/bin/python -B data/sense27/evals/backtest_prebuy.py`와 `s2_replay`
+**출처·재현** · [조건부 전망 재생](../evals/backtest_prebuy.py), [D-02 결정 기록](DECISIONS.md), [S2의 오차 분해와 판정 재생](digest_r2_judge.md#놓친-급증의-원인과-대안-규칙2026-11-24) · `.venv/bin/python -B data/sense27/evals/backtest_prebuy.py`와 `s2_replay`
 
 ### B4. 왜 학습 모델을 더 조정하지 않았나요?
 
@@ -671,7 +671,7 @@ print(series.ym(dates[0]), series.ym(dates[-1]), len(dates), dict(counts))
 
 **20초 노트** · “LSTM의 크기와 학습률, 최근 자료의 가중치를 바꿔 오차를 16.43%에서 14.98%로 줄였습니다. 계절 평균은 7.58%였습니다. 아홉 달 비교는 예측 시점이 한 번이어서, 추가 조정이 통할지는 새 실적으로 확인하겠습니다.”
 
-**출처·재현** · [학습·재조정 범위와 저장 결과](../../README.md#attention-lstm과-트리-부스팅-비교), `forecast_tuning/secondary_forecasts.csv` · `SENSE27_RESULTS=../lotte-ax-kit/outputs/sense27 s1_block '부록 학습 비교'` (메인 폴더에서는 `SENSE27_RESULTS=outputs/sense27`)
+**출처·재현** · [학습·재조정 범위와 저장 결과](../README.md#attention-lstm과-트리-부스팅-비교), `forecast_tuning/secondary_forecasts.csv` · `SENSE27_RESULTS=../lotte-ax-kit/outputs/sense27 s1_block '부록 학습 비교'` (메인 폴더에서는 `SENSE27_RESULTS=outputs/sense27`)
 
 ### B5. 2019년 세율 인상 전후 판매와 생산은 어떻게 달라졌나요?
 
@@ -687,20 +687,20 @@ print(series.ym(dates[0]), series.ym(dates[-1]), len(dates), dict(counts))
 
 **20초 노트** · “국내 출하를 보면 2014년에는 인상 직전 석 달 물량이 늘었고 2019년에는 줄었습니다. 2019년 인상 뒤 소형 실내기 생산 부족분은 판매 부족분의 62.46%였습니다. 세율 인상 사례만으로 2027년 반동의 크기나 시점을 정하기는 어렵습니다.”
 
-**출처·재현** · [일본 경제산업성 소형 실내기 생산·판매](../../data/series/jp_ac_production_historical_meti.csv), [일본전기공업회 가정용 에어컨 국내 출하](../../data/series/jp_household_ac_shipments_monthly_industry.csv), [2019·2014년 기간과 집계 정의](#2019년2014년-세율-인상-전후) · `s1_block '표 계산'`
+**출처·재현** · [일본 경제산업성 소형 실내기 생산·판매](../data/series/jp_ac_production_historical_meti.csv), [일본전기공업회 가정용 에어컨 국내 출하](../data/series/jp_household_ac_shipments_monthly_industry.csv), [2019·2014년 기간과 집계 정의](#2019년2014년-세율-인상-전후) · `s1_block '표 계산'`
 
 <details><summary>발표자용 재현 명령 준비 (저장소 루트)</summary>
 
 ```sh
 s1_block() {
-  sed -n "/^# S1 $1 시작$/,/^# S1 $1 끝$/p" data/sense27/docs/process/digest_r1_eng.md |
+  sed -n "/^# S1 $1 시작$/,/^# S1 $1 끝$/p" data/sense27/docs/digest_r1_eng.md |
     PYTHONPATH=data/sense27/src .venv/bin/python -B -
 }
 s2_replay() {
   {
     awk '/^<summary>저장소 루트에서 오차 분해와 재생 표 재현/ {section=1}
          section && /^from collections import defaultdict/ {python=1}
-         python && /^PY$/ {exit} python {print}' data/sense27/docs/process/digest_r2_judge.md
+         python && /^PY$/ {exit} python {print}' data/sense27/docs/digest_r2_judge.md
     cat <<'PY'
 for width in (10, 15):
     base = records["기본", width]

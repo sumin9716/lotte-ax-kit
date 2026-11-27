@@ -52,4 +52,4 @@ SENSE-27(`data/sense27/`)
 - `.claude/`: Claude Code 설정, 스킬, 하위 에이전트, 품질 검사 훅(`.claude/hooks/task_gate.py`, `tests/test_task_gate.py`가 검사한다)
 - `.codex/`, `data/sense27/.codex/agents/`: Codex 설정과 역할별 에이전트
 - `scripts/team.sh`, `team_mail.py`, `worktree.sh`, `codex.sh`: 팀 실행기와 작업 폴더 관리. tmux·iTerm2·osascript를 쓰는 부분은 macOS 전용이다.
-- 운영 절차는 [본선 운영 절차](../data/sense27/docs/04_Codex_오케스트레이션.md), 라운드별 기록은 `data/sense27/docs/process/`와 `docs/process/`에 있다.
+- 운영 절차는 [본선 운영 절차](../data/sense27/docs/04_Codex_오케스트레이션.md), 라운드별 기록은 `data/sense27/docs/digest_r*.md`와 `docs/process/`에 있다.

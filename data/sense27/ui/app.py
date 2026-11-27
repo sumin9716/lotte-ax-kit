@@ -383,7 +383,7 @@ def render_turn(session, number, mode, session_key):
             evidence = trace[0]["result"]
             full_list = agent_views.cards(evidence)
             if answer == full_list or answer.startswith(full_list + "\n\n"):
-                # Opus가 함께 조회한 시나리오 등은 상세 결과에 두고, 요청한 근거를 먼저 보여 준다.
+                # 모델이 함께 조회한 시나리오 등은 상세 결과에 두고, 요청한 근거를 먼저 보여 준다.
                 detail_text = "\n\n".join(filter(None, (answer[len(full_list):].strip(), detail_text)))
                 answer = full_list
                 primary = {card["id"] for card in counter_cards[:2]}

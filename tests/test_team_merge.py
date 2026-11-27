@@ -1,4 +1,4 @@
-"""Check integration of independent Codex worktrees in a disposable Git repository."""
+"""임시 Git 저장소에서 독립된 Codex 작업 폴더들의 병합을 확인한다."""
 import os
 from pathlib import Path
 import shutil

@@ -41,8 +41,8 @@ def initialize(db, kickoff):
 
 
 def service_tier_args():
-    # Pass the root's top-level TOML literal to Codex even in a new, untrusted worktree.
-    # Python 3.9 ships on this Mac, so let the CLI parse the value itself.
+    # 신뢰 등록 전인 새 작업 폴더에서도 루트 설정의 최상위 TOML 값을 Codex에 넘긴다.
+    # 작업한 Mac의 기본 Python 3.9에는 tomllib이 없어서 값의 해석은 CLI에 맡긴다.
     root = Path(os.environ.get("AX_TEAM_ROOT") or Path(__file__).resolve().parents[1])
     config = root / ".codex" / "config.toml"
     if config.is_file():
@@ -68,7 +68,7 @@ def run_codex(db, slot, job):
         reply_file = Path(tmp, "reply")
         source.write(prompt)
         source.seek(0)
-        # Pass the same sandbox, model and feature settings on new and resumed turns.
+        # 새 대화와 이어 가는 대화에 같은 샌드박스·모델·기능 설정을 넘긴다.
         command = [executable, "exec", "--sandbox", "workspace-write",
                    "--disable", "multi_agent", "--disable", "multi_agent_v2",
                    "-m", "gpt-6.2-astra", "-c", 'model_reasoning_effort="xhigh"',
@@ -126,7 +126,7 @@ def worker(db, directory, slot):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError(f"S{slot} 팀원이 이미 실행 중입니다.") from None
-        # A restarted peer must not silently repeat edits from an interrupted turn.
+        # 다시 시작한 팀원이 중단된 작업의 수정을 모르고 반복하지 않게 실패로 표시한다.
         with db:
             db.execute("""UPDATE jobs SET state='failed', reply='작업이 중단되었습니다. 작업 폴더를 확인하고 재배정하세요.'
                           WHERE slot=? AND state='running'""", (slot,))

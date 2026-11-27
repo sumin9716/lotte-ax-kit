@@ -1,4 +1,4 @@
-"""Exercise the six-peer mailbox and tmux launcher without calling a model."""
+"""모델을 부르지 않고 여섯 팀원 메일함과 tmux 실행기를 시험한다."""
 from contextlib import contextmanager, ExitStack
 import json
 import os
@@ -25,7 +25,7 @@ def isolated_tmux(env):
     tmux = shutil.which("tmux")
     if not tmux:
         pytest.skip("tmux is unavailable")
-    # Short paths also work on systems with a small Unix-domain socket path limit.
+    # 유닉스 도메인 소켓 경로 길이 제한이 작은 시스템에서도 되도록 짧은 경로를 쓴다.
     with tempfile.TemporaryDirectory(prefix="ax-tmux-", dir="/tmp") as sockdir:
         endpoint = [tmux, "-f", "/dev/null", "-S", str(Path(sockdir) / "tmux")]
         probe = subprocess.run([*endpoint, "new-session", "-d", "-s", "probe", "sleep 120"],

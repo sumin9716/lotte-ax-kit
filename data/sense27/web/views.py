@@ -1,4 +1,4 @@
-"""Presentation data for the market dashboard and a saved analysis turn."""
+"""시장 개요 화면과 저장된 분석 답변에 보여 줄 자료를 만든다."""
 from __future__ import annotations
 
 import json
@@ -35,7 +35,7 @@ def _ensemble():
 
 
 def snapshot_context():
-    """Latest available METI observations and published forecast for Japan AC."""
+    """일본 에어컨의 최신 METI 실적과 저장된 생산 전망."""
     observed = tools.dispatch("observed_signals")
     paths = tools.dispatch("list_scenarios")
     errors = [r["error"] for r in (observed, paths) if r.get("error")]
@@ -58,7 +58,7 @@ _INLINE = re.compile(r"\[(?P<label>[^\]\n]+)\]\((?:<(?P<angled>[^<>\n]+)>|(?P<ur
 
 
 def _inline(line):
-    """Escape prose and allow only the inline elements the agent produces."""
+    """본문을 이스케이프하고 Agent가 만드는 인라인 요소만 허용한다."""
     parts = []
     end = 0
     for match in _INLINE.finditer(line):
@@ -91,7 +91,7 @@ def _table(lines):
 
 
 def _answer_html(text):
-    """Render the agent's paragraphs, citations, lists and data tables without raw HTML."""
+    """Agent 답변의 문단, 출처, 목록, 표를 원본 HTML 없이 그린다."""
     blocks = []
     for blank, group in groupby(text.splitlines(), key=lambda line: not line.strip()):
         if blank:
@@ -195,7 +195,7 @@ def _projection_tables(trace):
 
 
 def _sources(trace, answer):
-    # Historical judgments nest their dated METI and imports sources inside observed.
+    # 과거 시점 판정은 날짜가 붙은 METI·수입 출처를 observed 안에 담아 돌려준다.
     calls = []
     for call in trace:
         result = call["result"]
@@ -211,7 +211,7 @@ def _sources(trace, answer):
 
 
 def _path_values(result, field):
-    """Keep scenario IDs with raw values; equal displayed ranges can mask changed paths."""
+    """시나리오 ID와 원래 값을 함께 둔다. 표시 범위가 같아도 경로는 바뀌었을 수 있다."""
     return {s["id"]: s.get(field) for s in result["scenarios"]}
 
 
@@ -226,7 +226,7 @@ def _decision_summary(turns, selected, comparison):
     turn = turns[selected]
     call = completed_judgment(turn)
     if not call or turn["reply"].get("preview"):
-        return None  # Timing and scenario-fit questions have their own primary answer.
+        return None  # 시점·시나리오 적합도 질문은 따로 주 답변을 보여 준다.
     current = call["result"]
     prior = completed_judgment(turns[comparison["previous_number"]])["result"] if comparison else None
     action = current["decision"]["now"]
@@ -260,7 +260,7 @@ def _decision_summary(turns, selected, comparison):
     if comparison:
         labels = {a["label"] for a in current.get("axes", [])} | {"판정 폭", "발주시차"}
         conditions = [row for row in comparison["rows"] if row["항목"] in labels and row["직전 판정"] != row["이번 판정"]]
-    # Captions compare only the same three production months using unrounded tool outputs.
+    # 설명 문구는 반올림 전 도구 출력으로 같은 생산 3개월끼리만 비교한다.
     caption = ""
     indices = _path_values(current, "window_index")
     if (prior and not window_change and None not in indices.values() and
@@ -287,7 +287,7 @@ def _decision_summary(turns, selected, comparison):
 
 
 def turn_context(turns, selected):
-    """Only the selected, saved tool outputs may support a historical answer."""
+    """과거 답변은 선택한 답변에 저장된 도구 출력만 근거로 삼는다."""
     if selected is None or not 0 <= selected < len(turns):
         return None
     turn = turns[selected]

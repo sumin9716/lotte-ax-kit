@@ -1,4 +1,4 @@
-"""Render an offline, Korean executive report using only the supplied report fields."""
+"""받은 보고서 항목만으로 외부 자원 없이 한글 구매 검토 보고서 PDF를 만든다."""
 from __future__ import annotations
 
 import re
@@ -125,7 +125,7 @@ def _decision_strip(value, width):
 
 
 def _table(title, columns, rows, width):
-    """Reserve more space for narrative columns while keeping numeric columns compact."""
+    """글이 긴 열에 폭을 더 주고 숫자 열은 좁게 둔다."""
     weights = []
     for i, label in enumerate(columns):
         lengths = sorted(pdfmetrics.stringWidth(_plain(row[i]), REGULAR, 9) for row in rows)
@@ -137,8 +137,8 @@ def _table(title, columns, rows, width):
     for row in rows:
         matrix.append([_text(v, "number" if re.fullmatch(r"[+−–-]?[\d,.]+\s*[%％]?", _plain(v)) else "cell")
                        for v in row])
-    # Embedding the heading in the repeated table header lets the body split
-    # in the available space without keeping the entire table with its title.
+    # 제목을 반복되는 표 머리글에 넣어, 표 전체를 제목과 한 쪽에 묶지 않고도
+    # 남은 공간에서 본문을 나눌 수 있게 한다.
     table = LongTable(matrix, colWidths=widths, repeatRows=2, splitByRow=1, splitInRow=1, hAlign="LEFT")
     table.setStyle(TableStyle([
         ("SPAN", (0, 0), (-1, 0)),
@@ -156,7 +156,7 @@ def _table(title, columns, rows, width):
 
 def _page(canvas, doc):
     width, height = doc.pagesize
-    edge = MARGIN + 6  # Platypus frame's six-point inset.
+    edge = MARGIN + 6  # Platypus 프레임의 기본 안쪽 여백 6pt
     canvas.saveState()
     canvas.setFillColor(colors.HexColor(BLUE))
     canvas.setFont(BOLD, 11)
@@ -179,7 +179,7 @@ def _page(canvas, doc):
 
 
 def build_report_pdf(report: dict) -> bytes:
-    """Return a self-contained A4 PDF without loading any external resource."""
+    """외부 자원을 읽지 않는 독립된 A4 PDF를 돌려준다."""
     _fonts()
     buf = BytesIO()
     title = _plain(report.get("title")) or "의사결정 보고서"
@@ -214,7 +214,7 @@ def build_report_pdf(report: dict) -> bytes:
         if not cols:
             continue
         raw = [list(row) + [""] * (len(cols) - len(row)) for row in info.get("rows", [])]
-        # Dense ad hoc tables are split into readable bands with the row label repeated.
+        # 열이 많은 표는 행 이름을 반복하며 읽을 수 있는 폭으로 나눈다.
         bands = [list(range(len(cols)))] if len(cols) <= 5 else [
             [0, *range(i, min(len(cols), i + 4))] for i in range(1, len(cols), 4)]
         for n, band in enumerate(bands):

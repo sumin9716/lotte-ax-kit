@@ -1,4 +1,4 @@
-"""Squared-error gradient boosting for the small monthly production sample."""
+"""월별 생산 소표본용 제곱오차 그래디언트 부스팅."""
 
 from __future__ import annotations
 
@@ -26,13 +26,12 @@ class TreeSettings:
 
 
 def fit_predict(train_windows, train_targets, predict_windows, seed=27, config=TreeSettings()):
-    """Fit deterministic depth-one trees to residuals and predict transformed targets.
+    """잔차에 깊이 1인 결정적 트리를 차례로 맞추고, 변환된 목표값을 예측한다.
 
-    Both window arrays have shape (samples, historical months, features). Each
-    split and leaf mean is computed on the training rows. The seed matches the
-    neural model interface; exhaustive split selection uses no randomness.
-    Training rows run oldest to newest, one month apart. If a half-life is
-    supplied, a row that many months older has half the newest row's weight.
+    두 창 배열의 모양은 (표본, 과거 개월, 특성)이다. 분할과 잎 평균은 학습 행으로만 계산한다.
+    seed는 신경망 모델과 인터페이스를 맞추려고 받을 뿐이고, 분할은 모두 탐색하므로 난수를 쓰지 않는다.
+    학습 행은 한 달 간격으로 오래된 것부터 놓인다. half_life를 주면 그만큼 오래된 행은
+    가장 최근 행의 절반 가중치를 받는다.
     """
     train = np.asarray(train_windows, dtype=np.float64)
     future = np.asarray(predict_windows, dtype=np.float64)
@@ -55,8 +54,8 @@ def fit_predict(train_windows, train_targets, predict_windows, seed=27, config=T
     train_prediction = np.full(n, initial)
     prediction = np.full(len(query), initial)
 
-    # Reuse the sorted feature columns throughout boosting. A boundary between
-    # equal observations cannot define a split, even if their residuals differ.
+    # 정렬한 특성 열을 부스팅 내내 재사용한다. 값이 같은 관측 사이는 잔차가 달라도
+    # 분할 경계가 될 수 없다.
     order = np.argsort(features, axis=0, kind="stable")
     sorted_features = np.take_along_axis(features, order, axis=0)
     left_n = np.arange(1, n)[:, None]
@@ -74,8 +73,8 @@ def fit_predict(train_windows, train_targets, predict_windows, seed=27, config=T
     for _ in range(config.rounds):
         residuals = weights * (targets - train_prediction)
         left_sum = residuals[order].cumsum(axis=0)[:-1]
-        # Reverse accumulation avoids cancellation when a leaf contains only
-        # very old observations with very small total weight.
+        # 아주 오래되어 가중치 합이 매우 작은 관측만 든 잎에서 자릿수 상쇄가 생기지 않도록
+        # 뒤에서부터 누적한다.
         if config.half_life is None:
             right_sum = residuals.sum() - left_sum
         else:

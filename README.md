@@ -1,87 +1,142 @@
-# 롯데 AX 챌린지 첨단소재 수요예측
+# 롯데 AX 챌린지 2026 — 첨단소재 수요 전망 Agent
 
-## 2027년 본선 SENSE-27
+롯데 AX 챌린지 2026 본선(롯데케미칼 첨단소재, 2026-11-24~25)에 낸 프로젝트다. 저장소에는 두 가지가 들어 있다.
 
-일본의 가정용 에어컨 생산과 수입 통계를 조회하고, 선구매와 반동 시나리오를 바꿔 ABS 공급 준비 시점을 살펴보는 프로젝트예요. 소스·데이터·근거 카드는 [SENSE-27](data/sense27/README.md)에 있어요. [본선 과제 요약](docs/ref/본선_과제_요약.md)에서 과제를 어떻게 이해했는지 확인할 수 있어요.
+- **SENSE-27** (`data/sense27/`): 본선 제출물. 공개 통계로 2027년 일본 가정용 에어컨의 일본 내 생산을 시나리오별로 전망하고, 사용자가 준 소재 발주시차로 ABS 공급 준비를 앞당길지 판단하는 Agent다.
+- **수요예측 키트** (`kit/`, `adapters/`, `app.py`): 본선 과제가 공개되기 전에 만든 고객별 단기 수요예측 키트다. 가상 모의 과제팩으로 1~3개월 앞 예측, 과거 검증, 예측 구간, 영업 FCST 보정까지 한 번에 돌린다.
 
-루트에서 `make setup`으로 환경을 준비하고 `make app`으로 본선 대화 화면을 열어요. `make sense-check`는 통계·근거 검증, `make sense-accept`는 전망·판정 계약, `make sense-eval`은 골든 질문 평가, `make sense-backtest`는 일본 내 생산 실적과 전망 오차를 대조해요. [인계 검증 결과](data/sense27/docs/eval_report.md) · [8분 발표 대본과 5장 90초 앱 시연](data/sense27/docs/05_시연_발표.md)
+## 왜 이 주제인가
 
-개발팀은 저장소 루트에서 `bash scripts/team.sh tmux`로 열어요. Claude 리드 1명과 독립 Codex 팀원 6명(전망·판정·근거·런타임·평가·발표)이 각자 작업을 이어가요. 시작 전에 구성을 확인하려면 `bash scripts/team.sh --dry-run`을 써요. [팀 운영과 작업 배정](data/sense27/docs/04_Codex_오케스트레이션.md)
+본선은 회사 내부 자료 없이 공개 정보만으로 2027년 첨단소재 수요나 사업 기회를 전망하는 과제였다([본선 과제 요약](docs/ref/본선_과제_요약.md)). 일본은 벽걸이형 가정용 에어컨의 새 에너지효율 기준 목표연도가 2027년도라 그 전에 선구매가 몰리고 뒤에 반동이 올 수 있다. 에어컨 같은 가전에 쓰이는 ABS를 공급하는 쪽에서는 "같은 출하 증가를 보고 준비를 늘릴지 줄일지"가 가정에 따라 갈린다. 일본 통계는 생산·판매·재고·수입을 매달 공개하므로 저장한 자료만으로 근거를 대며 따라갈 수 있다. 주제를 고른 이유와 데이터에서 확인한 사실은 [주제 선정](data/sense27/docs/02_주제선정.md)에 있다.
 
-본선 앱에서 국가·지역과 분석 품목을 차례로 선택해요. 현재 ‘일본 → 가정용 에어컨’에서 발주시차를 입력하면 시나리오별 공급 준비 판정과 근거를 확인하고, 답변을 PDF 구매 검토 보고서로 내려받을 수 있어요. `.env`에 Anthropic API 키가 있으면 이 분석은 Claude Opus 5.5로 열려요.
+## SENSE-27이 하는 일
 
-## 고객별 단기 예측 모의 과제팩
+- **통계 조회**: 일본 내 에어컨 생산·판매·제조사 재고(METI), 공업회 출하, 완제품 수입(UN Comtrade), 한국의 대일 ABS 수출을 저장본에서 조회한다. 최신 실적은 생산·수입 2026년 9월이다(`make sense-check` 출력).
+- **시나리오 전망**: 선구매 규모, 반동 시작 월과 속도, 일본 내 생산 몫을 가정한 네 시나리오로 2027년 월별 생산과 평년 대비 생산지수를 계산하고, 가정을 바꾸면 다시 계산한다.
+- **공급 준비 판정**: 사용자가 입력한 발주시차를 적용한 석 달의 평균 생산지수를 판정 폭과 비교해 앞당김·유지·축소를 낸다. 과거 기준월로 판정을 재생할 수 있다.
+- **근거 카드**: 답변의 수치마다 출처·기준 시점·확인 단계가 적힌 근거 카드(54건, 반대 근거 10건)를 붙인다. 사실·추정·가정을 나눠 표시한다.
+- **화면과 보고서**: Streamlit 대화 화면과 FastAPI·HTMX 시연 화면이 있고, 선택한 답변을 한글 A4 PDF 구매 검토 보고서로 내려받는다.
+- **오프라인 동작**: Anthropic API 키가 있으면 Claude가 도구를 골라 답하고(기본 모델 `claude-opus-5-5`), 키가 없거나 호출이 실패하면 같은 도구를 규칙으로 불러 답한다.
 
-본선 당일 폴더째 열어 바로 쓰는 키트예요. 자료를 표준 테이블로 바꾸는 **어댑터**만 새로 쓰면
-예측(사다리) → 과거 검증 → P10~P90 구간 → 경고 → 영업 FCST 보정 → Agent → 화면 → 제출 파일까지 한 번에 돌아가요.
-도구에 묶이지 않게 만들어 Claude Code·Codex·Cursor 어디서 열어도 같은 지침(CLAUDE.md = AGENTS.md)을 읽어요.
+### 구조
 
-## 처음 한 번 (맥북)
-```bash
-cd lotte-ax-kit
-bash scripts/setup_env.sh --legacy  # 모의 과제팩 실행과 테스트
-# .env 에 OPENAI_API_KEY (또는 ANTHROPIC_API_KEY) 넣기
-.venv/bin/python scripts/smoke_llm.py      # 실제 모델로 도구 호출 한 바퀴 시험
-.venv/bin/python -m streamlit run app.py   # 화면
-bash scripts/connect_codex.sh --install    # Claude Code ↔ Codex 연결(Codex CLI·로그인·OpenAI 공식 플러그인)
+숫자는 코드가 만들고 언어 모델은 도구를 고르고 설명만 한다. 답변의 숫자는 도구 출력에서만 나온다.
+
 ```
-`make setup-legacy`, `make run`, `make app-legacy`, `make test`로도 실행할 수 있어요.
+data/series/*.csv      ─▶ series.py ─▶ baseline.py ─▶ signals.py ──┐   공개 통계와 평년 기준선, 관측 신호
+data/scenarios/*.yaml  ─▶ scenarios.py ─▶ forecast.py ─────────────┼─▶ judge.py      ① 전망, ② 판정
+data/evidence/*.jsonl  ─▶ evidence.py ──────────────────────────────┴─▶ tools.py (도구 11개)
+                                                                          │
+                                  agent_app.py (Claude 도구 호출 또는 오프라인 규칙)
+                                                                          │
+                         ui/app.py (Streamlit) · web/ (FastAPI·HTMX) · report_pdf.py (PDF)
+```
 
-## 모의 과제팩 실행 순서
-1. 받은 자료를 `data/raw/`에 그대로 복사 → `python -m kit.profile data/raw outputs/profile.md`
-2. `cp adapters/contest_template.py adapters/contest.py` → 파일·열 이름 채우기 (docs/06_어댑터_작성법.md)
-3. `python scripts/run_pipeline.py --adapter adapters.contest --raw data/raw [--origin 2026-10] [--keys 예측단위,제품군]`
-4. `streamlit run app.py` → 개요·예측·경고/승인·Agent·자료 탭 확인
-5. 발표는 docs/03_발표_뼈대.md, 숫자는 outputs/report.md에서
+계산식과 도구 명세는 [아키텍처](data/sense27/docs/03_아키텍처.md)에 있다.
 
-Claude Code 안에서 Codex를 부를 수 있어요: `/codex:review`(리뷰) · `/codex:adversarial-review`(반론 리뷰) · `/codex:rescue`(위임) · `/codex:transfer`(Codex 창으로 이어 가기). 연결 방법과 쓰는 때는 docs/07_클로드_코덱스_연결.md.
+## 결과
 
-## Claude Code 스킬 (키트 폴더에서 claude를 열면 바로 보여요)
-| 때 | 스킬 | 하는 일 |
-|---|---|---|
-| 과제를 받자마자 | `/kickoff` | 제출물·평가·예측 단위·자료 대응·함정 후보를 한 장으로 |
-| 자료 훑기 | `/profile-data` | 파일 형식의 의심 항목(중복·단위·날짜·문자 숫자·표기 변형) |
-| 어댑터 | `/build-adapter` | 열 대응표 → adapters/contest.py → 검증 통과까지 |
-| 표준 테이블 직후 | `/trap-hunt` | 업무 함정: 거래처 합병, 품목 전환, 담당자 교체, 공지 시차, 마감 전 달, 사건 없는 급변, 메모 속 기대 |
-| 개선 방향 정하기 | `/error-autopsy` | 오차를 묶음·차수·사건 달·달별 편향·단계별 득실로 쪼개고 가설 제안 |
-| 신호 추가 | `/add-signal` | 사다리에 한 단계 추가 → 과거 검증으로 효과 확인 |
-| 코드를 바꾼 뒤 | `/leak-test` | 원점 뒤 자료를 흔들어 미래 정보 누출을 자동 시험(음성·양성 대조) |
-| Agent를 고친 뒤 | `/agent-eval` | 질문 9개(없는 대상·지시 주입 포함)로 도구 선택·숫자 근거·시간 평가 |
-| 단계가 끝날 때 | `/checkpoint` | 테스트 → STATUS.md → 커밋 (→ `/codex:review` 권유) |
-| 발표 준비 | `/impact-calc` · `/deck-figures` | 안전재고·운전자본 추정(가정 명시) · 슬라이드용 그림 4장 |
-| 제출·시연 직전 | `/submit-check` · `/demo-check` | 제출 파일을 양식과 대조 · 시연 환경 점검 |
+아래 숫자는 모두 저장된 통계(2026년 9월 생산 실적까지)로 다시 계산된다.
 
-`/build-adapter`·`/checkpoint`·`/kickoff`·`/demo-check`는 직접 불러야 실행돼요. 나머지는 요청 내용에 맞으면 Claude가 알아서 불러요.
-서브에이전트(data-profiler·backtest-verifier·agent-qa·presentation-coach)도 같이 들어 있어요. 시작 프롬프트는 prompts/00_kickoff.md.
+**공급 준비 판정** (`make sense-demo`, `python -m sense27.cli chat`)
 
-## 들어 있는 것
-| 위치 | 내용 |
+| 조건 | 2027년 1~3월 평균 생산지수 | 판정 |
+|---|---:|---|
+| 2026년 11월 발주, 발주시차 2개월, 판정 폭 10% | 112.7 | 앞당김 |
+| 같은 조건, 판정 폭 15% | 112.7 | 유지 |
+
+생산지수는 2021~2024년 동월 평균을 100으로 둔 값이다. 네 시나리오 모두 같은 판정이다. 4월부터 빠른 반동 시나리오에서 반동 시작을 7월로 늦추면 2027년 연간 생산지수는 95.43에서 98.66으로 바뀐다.
+
+**과거 재생 오차** (`make sense-backtest`, 발주월 뒤 1~3개월 목표, 세 달 실적이 모두 있는 원점의 예측 24건)
+
+| 방법 | WAPE(물량 가중 오차율) |
+|---|---:|
+| 평년 동월 평균 | 7.62% |
+| 전년 동월 실적 | 7.98% |
+| 관측 조건부 전망 | 6.70% |
+
+2025년 9월~2026년 4월 원점의 한 차례 선구매 국면을 현재 저장된 통계로 재생한 결과다. 목표월이 여러 원점에서 겹치므로 각 행을 독립된 관측으로 보기 어렵다.
+
+**학습 모델 비교** ([`data/models/production_ensemble_2027.json`](data/sense27/data/models/production_ensemble_2027.json))
+
+계절 평균·트리 부스팅·Attention-LSTM을 섞은 생산 전망은 2027년 2,792,327대(비중 계절 평균 68.26%, 트리 30.74%, LSTM 1.00%)다. 2025년 1월~2026년 9월 21개월 검증에서 혼합 모델의 WAPE는 13.02%로 계절 평균 단독(7.58%)보다 컸다. 그래서 발주 판단에는 시나리오 전망을 쓰고, 학습 모델은 비교용으로만 화면에 보여 준다. 실험 방법은 [SENSE-27 README](data/sense27/README.md#attention-lstm과-트리-부스팅-비교)에 있다.
+
+**검사** (2026-11-27 실행)
+
+| 검사 | 결과 |
 |---|---|
-| `kit/` | 정제·프로파일·예측 사다리·과거 검증·구간·경고·FCST 보정·외부 지표·도구·Agent |
-| `adapters/mock_pack.py` | 모의 과제팩 어댑터(작성 예시) · `contest_template.py` 본선용 틀 |
-| `app.py`, `.streamlit/` | 화면 |
-| `scripts/` | 전체 실행, 환경 점검, 실제 모델 시험, 외부 지표 받기, 맥 설치, 스킬용 점검(함정·누출·오차 부검·제출·임팩트·Agent 평가·그림). `scripts/py`는 가상환경 파이썬 실행기 |
-| `data/sample/mock_pack/` | 모의 과제팩(가상 자료) · `data/external/indicators.csv` 미리 받은 FRED 지표 |
-| `docs/` | 첫 1시간 점검표, 현업 질문, 발표 뼈대, SAP 연결표, 사건 달력·공시 대조, 어댑터 작성법, Claude Code↔Codex 연결 |
-| `prompts/` | Agent 시스템 프롬프트, 단계별 작업 프롬프트 |
-| `.claude/` | Claude 리드의 모델·권한, 모의 과제팩용 에이전트와 스킬. `team.sh --legacy`에서 Claude 팀원 기능을 켠다. |
+| `make sense-check` (자료 정합성과 테스트) | 통과, 582개 통과 |
+| `make sense-accept` (전망 27개·판정 14개 계약) | 41개 통과 |
+| `make sense-eval` (골든 질문) | 16/16 |
+| `make sense-regression` (시연 회귀 질문) | 63/63 |
+| `make test` (수요예측 키트) | 47개 통과 |
 
-## 모의 과제팩으로 확인한 결과 (2026-11-16, 이 키트 그대로 실행)
-| 항목 | 결과 |
-|---|---|
-| 과제 1 평가 기간 WAPE | 전년동월 12.8% → 계절지수 12.8% → +가격공지 10.7% → +생산계획 9.7% → +공급보정 9.0% → +수주잔량 **8.3%** (출제자 참고 해법과 같음) |
-| 과제 1 구간 | 실적이 P10~P90에 든 비율 85% (목표 80% 안팎) |
-| 과제 2 평가 기간 WAPE | 담당자 FCST 16.3% → 보정 **10.0%** (참고 해법과 같음), 구간 포함 70% |
-| 과거 검증(18개 원점) | 전년동월 11.1% → 최종 7.3% |
-| 테스트 | 15개 통과(정제, 도구 스키마, 전체 파이프라인, 도구 9종, OpenAI·Anthropic 연결부 가짜 클라이언트, 오프라인 전환, 숫자 근거 확인, 스킬용 점검 스크립트) |
-| pandas | 2.2.3과 3.0.5에서 모두 실행 |
+## 수요예측 키트 (본선 전 준비)
 
-## 여기서 확인하지 못한 것
-- **실제 OpenAI·Anthropic 호출**: 작성 환경에 API 키가 없어 가짜 클라이언트로만 시험했어요. 키를 넣고 `scripts/smoke_llm.py`로 꼭 확인하세요.
-  모델 이름은 `.env`의 `OPENAI_MODEL`(기본 gpt-6.1-sol)·`ANTHROPIC_MODEL`(기본 claude-sonnet-5-5)로 바꿔요.
-- **맥북 설치**: 리눅스에서 확인했어요. `setup_env.sh`는 맥 기본 bash로 돌도록 썼지만 첫 실행은 직접 봐 주세요.
-- 외부 지표 받기(FRED 6종)는 2026-11-16에 실제로 내려받아 확인했어요.
-- 11월 24일 본선 실행기는 Codex CLI 0.172.0으로 여섯 팀원의 독립 작업 폴더를 사용해요. Claude Max 로그인은 인계할 터미널에서 확인해요. Codex 플러그인의 companion 1.0.6은 모의 과제팩에서 사용해요. [본선 실행 환경과 검증 기록](data/sense27/docs/eval_report.md)
+받은 판매 자료를 어댑터로 표준 테이블로 바꾸면 예측부터 제출 파일까지 한 번에 돈다.
 
-## 원칙
-원본은 고치지 않는다 · 원점에 알 수 없던 정보는 쓰지 않는다 · 새 신호는 과거 검증으로 확인된 것만 남긴다 · Agent의 숫자는 도구에서만 나온다.
+- **예측 사다리**: 전년 동월 → 최근 3개월 평균 → 계절지수 → +가격 공지 → +생산계획 → +공급 보정 → +수주잔량. 신호를 하나씩 더하며 과거 검증 오차가 줄 때만 남긴다(`kit/models.py`, `kit/backtest.py`).
+- **예측 구간과 경고**: P10·P50·P90 구간을 맞추고 가격 인상 전월, 스펙 전환 같은 확인할 예측을 골라 준다(`kit/intervals.py`).
+- **영업 FCST 보정**: 담당자별 편향을 보정하고, 과거에 모형보다 정확했던 담당자만 섞는다(`kit/fcst.py`).
+- **Agent**: 도구 10개로 예측·근거·검증·경고·가정 변경에 답하고, 답변의 숫자가 도구 결과에 있는지 확인한다(`kit/tools.py`, `kit/agent/`). OpenAI·Anthropic API와 오프라인 규칙을 지원한다.
+
+가상 모의 과제팩(`data/sample/mock_pack/`, 실제 기업 자료 아님)으로 `make run`을 돌리면 `outputs/report.md`에 다음이 나온다(2026-11-27 실행).
+
+| 과거 검증(원점 18개) | 전년동월 | 최근3개월평균 | 계절지수 | +가격공지 | +생산계획 | +공급보정 | +수주잔량 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| WAPE | 11.1% | 12.9% | 10.3% | 9.4% | 8.3% | 8.0% | 7.3% |
+
+실적이 P10~P90 구간에 든 비율은 79%(목표 80%)다.
+
+## 기술 스택
+
+Python 3.11 · pandas, NumPy · Streamlit, Altair · FastAPI, HTMX, Jinja2 · Anthropic SDK(도구 호출), OpenAI SDK(키트) · ReportLab(PDF) · PyYAML, jsonschema · pytest. 학습 모델 비교 스크립트는 PyTorch와 SciPy를 따로 설치해 쓴다(`pip install -e './data/sense27[forecast-eval]'`).
+
+## 실행
+
+Python 3.11 이상이 필요하다.
+
+```bash
+make setup          # .venv 생성, requirements.txt 설치, make sense-check
+make app            # SENSE-27 Streamlit 화면 (http://localhost:8501)
+make sense-web      # SENSE-27 FastAPI·HTMX 화면 (http://127.0.0.1:8502)
+make sense-verify   # 정합성·테스트·계약·골든·회귀 평가를 차례로 실행
+make run            # 모의 과제팩으로 키트 파이프라인 실행 → outputs/
+make app-legacy     # 키트 Streamlit 화면
+make test           # 키트 테스트
+```
+
+Claude 모드를 쓰려면 `.env.example`을 `.env`로 복사해 `ANTHROPIC_API_KEY`를 넣는다. 키가 없으면 오프라인으로 시작한다. 화면 사용법과 개별 명령은 [SENSE-27 README](data/sense27/README.md), 검사와 코드 규칙은 [개발 안내](docs/DEVELOPMENT.md)에 있다.
+
+## 팀과 역할
+
+1인 참가 프로젝트다. 저장소의 커밋은 모두 sumin9716 계정으로 기록됐다. 개발은 Claude Code 리드 한 명과 역할별 Codex 팀원 여섯 명(전망·판정·근거·런타임·평가·발표)을 함께 운영하는 방식으로 했고, 같은 명세를 서로 다른 팀원이 독립 구현·검증하게 했다. 라운드별 역할과 검증 결과는 [AI 활용과 검증 기록](data/sense27/docs/ai_usage_log.md)과 [검증 보고](data/sense27/docs/eval_report.md)에 있다. 팀 실행 스크립트(`scripts/team.sh` 등)는 macOS 전용이다.
+
+## 한계
+
+- 계산 범위는 일본 내에서 생산한 4.0kW 이하 분리형 에어컨 실내기다. 고객별 발주, 대당 ABS 사용량, 롯데케미칼의 공급 점유율은 공개 통계에 없어서 사용자가 값을 줘야 소재량으로 환산한다.
+- 시나리오의 가정 7개(선구매 비율, 반동 시작 월·속도, 일본 내 생산 몫, 판정 폭 등)는 아직 검증되지 않았다(`make sense-strict`). 반동의 여부·시점·속도는 2027년 4월 이후 실적이 나와야 구분된다.
+- 과거 재생은 현재 저장된 통계 판본으로 했다. 발표 당시의 개정 전 값은 보관하지 않았다.
+- 학습 모델은 검증 기간에 계절 평균보다 오차가 컸다.
+- 수요예측 키트의 결과는 가상 모의 과제팩 기준이다.
+
+## 폴더 구조
+
+```
+data/sense27/            SENSE-27 (본선 제출물)
+  src/sense27/           통계·기준선·신호·전망·판정·근거·도구·대화·보고서
+  ui/app.py, web/        Streamlit 화면, FastAPI·HTMX 화면
+  data/                  공개 통계(series), 시나리오 가정, 근거 카드, 2027 일정, 학습 모델 전망
+  tests/, evals/         테스트(계약 포함), 골든·회귀 질문 평가와 과거 재생·학습 모델 실험
+  docs/                  주제 선정, 아키텍처, 데이터 노트, 결정 기록, 발표 자료, 검증 보고
+  docs/process/          라운드별 작업 기록
+kit/, adapters/, app.py  수요예측 키트와 모의 과제팩 어댑터, 화면
+scripts/                 파이프라인 실행, 점검 스크립트, 팀 실행기
+data/sample/mock_pack/   가상 모의 과제팩
+data/external/           미리 받아 둔 FRED 지표
+docs/                    키트 사용 안내(진행 절차, 어댑터 작성법 등), 개발 안내
+docs/ref/                예선 해결방안, 본선 준비 메모, 본선 과제 요약
+docs/process/            모의 리허설 기록, 품질 검사 훅 시험 기록
+prompts/                 키트 Agent 시스템 프롬프트, 단계별 작업 프롬프트
+tests/                   키트 테스트
+```

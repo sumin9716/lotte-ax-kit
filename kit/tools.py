@@ -14,7 +14,6 @@ import re
 import sqlite3
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from .models import FINAL, STEP_NOTES, STEPS, forecast_ladder

@@ -10,7 +10,6 @@
 import argparse
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from _common import ROOT, load_tables, meta, normal_sales  # noqa: F401

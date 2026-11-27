@@ -31,7 +31,7 @@ def main():
     a = ap.parse_args()
     err, warn, info = [], [], []
     sub, enc, sep = read(a.submission)
-    tpl, tenc, tsep = read(a.template)
+    tpl, tenc, _ = read(a.template)
     raw = Path(a.submission).read_bytes()
     info.append(f"인코딩 {enc}(양식 {tenc}), 구분자 {sep!r}, BOM {'있음' if raw.startswith(bytes([0xEF, 0xBB, 0xBF])) else '없음'}, 행 {len(sub)}(양식 {len(tpl)})")
     if enc != tenc:

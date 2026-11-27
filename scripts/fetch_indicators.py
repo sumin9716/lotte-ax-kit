@@ -51,7 +51,7 @@ def save(df: pd.DataFrame):
 
 def fred(start="2018-01"):
     rows, fails = [], []
-    for name, sid, lag, memo in FRED:
+    for name, sid, lag, _memo in FRED:
         url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}"
         try:
             raw = urllib.request.urlopen(url, timeout=20).read().decode("utf-8")

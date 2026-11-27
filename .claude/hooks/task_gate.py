@@ -280,7 +280,6 @@ def main():
         return 0
     os.environ.setdefault("DEVELOPER_DIR", "/Library/Developer/CommandLineTools")
     task = str(d.get("task_id") or d.get("task_subject") or f"idle:{d.get('teammate_name') or '?'}")
-    who = d.get("teammate_name") or "?"
 
     problems = []
     try:
